@@ -2,6 +2,7 @@ use clap::Parser;
 pub mod adapt;
 pub mod attest;
 pub mod balance;
+pub mod context;
 pub mod entity;
 pub mod evolve;
 pub mod explain;
@@ -86,6 +87,7 @@ pub fn run() -> Result<()> {
         Command::Key(args) => key::handle_key(&args),
         Command::Heal(args) => heal::handle_heal(&args),
         Command::Recall(args) => recall::handle_recall(&args),
+        Command::Context(args) => context::handle_context(&args),
         Command::Undo => undo::handle_undo(),
         Command::Redo => undo::handle_redo(),
         Command::History => undo::handle_history(),

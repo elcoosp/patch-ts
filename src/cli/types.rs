@@ -35,6 +35,7 @@ pub enum Command {
     Key(KeyArgs),
     Heal(HealArgs),
     Recall(RecallArgs),
+    Context(ContextArgs),
     Mcp,
     McpHttp(McpHttpArgs),
     McpGateway(McpGatewayArgs),
@@ -408,6 +409,24 @@ pub struct RecallArgs {
     pub session: Option<String>,
     #[arg(long)]
     pub max_tokens: Option<usize>,
+}
+
+/// Arguments for `patch-ts context`: minimal, high-value agent context.
+#[derive(Parser, Debug)]
+pub struct ContextArgs {
+    #[arg(short, long)]
+    pub file: String,
+    /// 1-based anchor line; omit when `--symbol` anchors instead.
+    #[arg(short, long)]
+    pub line: Option<usize>,
+    /// Anchor by entity name instead of a line.
+    #[arg(long)]
+    pub symbol: Option<String>,
+    /// Hard cap on emitted tokens (chars/4 estimate, like `recall`).
+    #[arg(long)]
+    pub max_tokens: Option<usize>,
+    #[arg(long)]
+    pub json: bool,
 }
 
 // `PatchArgs` deliberately mirrors the CLI surface of the `patch` subcommand,

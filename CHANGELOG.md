@@ -1,3 +1,24 @@
+## v1.20.0 (Unreleased)
+
+### Added
+- **Persistent project index**: `patch-ts index` now persists the knowledge graph to `.patch-ts/index.json` and reuses it on subsequent runs, so symbol/caller queries are instant.
+  - Staleness detection via file fingerprints (size + mtime); changed sources invalidate the cache automatically.
+  - `--rebuild` forces a fresh scan (previously parsed but never read).
+  - `index --json` output now includes a `meta` object (`cached`, `stale`, `index_path`) next to the existing `symbols`/`call_edges` fields.
+  - The scan skips `target/` and `.git/` build-artifact directories and reports real line/column positions for symbols (previously placeholder values).
+- **Predictive context engine**: new `patch-ts context` command emits minimal, high-value agent context for one target location.
+  - Enclosing entity snippet resolved through the `Language` trait (`--line` or `--symbol` anchoring).
+  - Callers of the entity resolved from the persistent project index (self-edges filtered).
+  - Surrounding lines ranked by character entropy weighted by proximity to the anchor.
+  - `--max-tokens` enforces a token budget with the same chars/4 heuristic as `recall`; `--json` for machine consumption.
+
+## v1.19.0 (2026-04-27)
+
+### Added
+- **Comment-preserving patch**: `patch --preserve-comments` re-attaches all original comments to the patched output (see `docs/patch-ts-v1.19.0.md`).
+  - `--preserve-orphan-comments` appends comments whose anchor entity was removed.
+  - `src/comment_preserve.rs` extracts comments with entity anchors, relocates them in the patched AST and re-indents.
+
 ## v1.18.0 (2026-04-27)
 
 ### Added

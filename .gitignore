@@ -5,3 +5,5 @@
 wr.sh
 coverage
 .patch-ts
+ship.toml
+.github/pr-body.md

@@ -90,8 +90,7 @@ impl FileWatcher {
                             let file = event
                                 .paths
                                 .first()
-                                .map(|p| p.to_string_lossy().to_string())
-                                .unwrap_or_default();
+                                .map_or_else(String::new, |p| p.to_string_lossy().to_string());
                             let cmd = hook.replace("%file%", &file);
                             let status = ProcessCommand::new("sh")
                                 .arg("-c")

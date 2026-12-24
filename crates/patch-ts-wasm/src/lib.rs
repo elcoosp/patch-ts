@@ -18,6 +18,7 @@ pub struct PatchResponse {
 }
 
 #[wasm_bindgen]
+#[must_use]
 pub fn apply_patch_wasm(request_json: &str) -> String {
     let _request: PatchRequest = match serde_json::from_str(request_json) {
         Ok(r) => r,
@@ -25,7 +26,7 @@ pub fn apply_patch_wasm(request_json: &str) -> String {
             let resp = PatchResponse {
                 success: false,
                 content: None,
-                error: Some(format!("Invalid JSON: {}", e)),
+                error: Some(format!("Invalid JSON: {e}")),
             };
             return serde_json::to_string(&resp).unwrap_or_default();
         }

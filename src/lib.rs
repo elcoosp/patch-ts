@@ -7,6 +7,7 @@ pub mod cli;
 pub mod comment_preserve;
 pub mod compile;
 pub mod config;
+pub mod context;
 pub mod coverage;
 pub mod crossfile;
 pub mod curiosity;

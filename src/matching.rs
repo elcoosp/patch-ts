@@ -36,7 +36,6 @@ fn adjusted_threshold(base_threshold: f64, uniqueness: f64, weight: f64) -> f64 
     (base_threshold + adjustment).min(0.99)
 }
 
-#[allow(unused_variables)]
 fn most_unique_lines<'a>(
     lines: &'a [&str],
     all_lines: &[&str],
@@ -52,12 +51,11 @@ fn most_unique_lines<'a>(
     scored
 }
 
-#[allow(unused_variables)]
 fn try_anchor_pair(
     lines: &[&str],
     expected_lines: &[&str],
     fuzz_radius: usize,
-    max_gap: usize,
+    _max_gap: usize,
 ) -> Option<usize> {
     if expected_lines.len() < 2 {
         return None;
@@ -281,7 +279,6 @@ pub fn cascade_match(
     )
 }
 
-#[allow(unused_variables)]
 ///
 /// # Errors
 ///
@@ -351,7 +348,6 @@ fn jaccard_similarity(tokens1: &[String], tokens2: &[String]) -> f64 {
     }
 }
 
-#[allow(unused_variables)]
 ///
 /// # Errors
 ///
@@ -359,7 +355,7 @@ fn jaccard_similarity(tokens1: &[String], tokens2: &[String]) -> f64 {
 pub fn find_best_block_match(
     lines: &[&str],
     expected: &str,
-    fuzz_radius: usize,
+    _fuzz_radius: usize,
     similarity_threshold: f64,
 ) -> Result<BlockMatchResult> {
     let expected_lines: Vec<&str> = expected.lines().collect();

@@ -96,6 +96,14 @@ mockito = "1.7"
 name = "patch_benchmark"
 harness = false
 
+[[bench]]
+name = "index_benchmark"
+harness = false
+
+[[bench]]
+name = "context_benchmark"
+harness = false
+
 [profile.dev]
 debug = 0
 strip = "debuginfo"

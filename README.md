@@ -2,7 +2,7 @@
 
 **Tree‑sitter‑backed universal patching CLI for AI agents**
 
-![Version](https://img.shields.io/badge/version-1.18.0-blue) ![Rust](https://img.shields.io/badge/rust-2021%20edition-orange) ![License](https://img.shields.io/badge/license-MIT-green)
+![Version](https://img.shields.io/badge/version-1.19.0-blue) ![Rust](https://img.shields.io/badge/rust-2021%20edition-orange) ![License](https://img.shields.io/badge/license-MIT-green)
 
 **patch‑ts** is a blazing‑fast, multi‑language code patching tool powered by [tree‑sitter](https://tree-sitter.github.io/tree-sitter/).  
 It applies AI‑generated changes to 16+ programming languages, validates syntax, runs security audits, and tracks every operation cryptographically – all from a single binary.  
@@ -246,7 +246,23 @@ patch-ts patch --files "src/**/*.rs" --marker "PATCH‑ME" --new "<NEW_LINE>"
 
 ### Other commands
 
-(`balance`, `heal`, `explain`, `fix`, `git`, `semdiff`, `provenance`, `gate`, `score`, `index`, `evolve`, `review`, `attest`, `verify`, `impact`, `entity`, `key`, `recall`, `watch`, `mcp`, `mcp‑http`, `mcp‑gateway`) – updated with new flags and capabilities as described in the original README, plus:
+(`balance`, `heal`, `explain`, `fix`, `git`, `semdiff`, `provenance`, `gate`, `score`, `index`, `context`, `evolve`, `review`, `attest`, `verify`, `impact`, `entity`, `key`, `recall`, `watch`, `mcp`, `mcp‑http`, `mcp‑gateway`) – updated with new flags and capabilities as described in the original README, plus:
+
+#### `index` (persistent project index)
+```bash
+patch-ts index --callers main          # instant: served from .patch-ts/index.json when fresh
+patch-ts index --rebuild               # force a fresh scan
+patch-ts index --json                  # includes meta: {cached, stale, index_path}
+```
+
+#### `context` (v1.20 – predictive context engine)
+Minimal, high‑value agent context for one target location:
+```bash
+patch-ts context --file src/main.rs --line 42 --max-tokens 300 --json
+patch-ts context --file src/main.rs --symbol handle_request
+# Bundle: enclosing entity snippet, callers (from the persistent index),
+# entropy‑ranked surrounding lines, token estimate.
+```
 
 #### `recall` (v1.18 enhancements)
 - **Strategy history**: `patch‑ts recall` now suggests the strategy (e.g., "increase_fuzz", "use_symbol") with the highest historical success rate for the given error code.
@@ -299,8 +315,8 @@ Example usage via MCP:
 
 ## 🚧 Upcoming (post‑v1.18)
 
-- **Persistent project index** for instant symbol queries.
-- **Predictive context engine** – `patch‑ts context` for minimal, high‑value agent context.
+- ✅ **Persistent project index** for instant symbol queries (`patch-ts index` persists to `.patch-ts/index.json`, shipped v1.20.0).
+- ✅ **Predictive context engine** – `patch-ts context` for minimal, high‑value agent context (shipped v1.20.0).
 - **WASM productionisation** – npm package for browser‑based usage.
 - **LSP client improvements** – support for more language servers.
 - **More language‑specific entity body ranges** (currently Rust‑focused).
