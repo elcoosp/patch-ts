@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
 use wait_timeout::ChildExt;
 
 #[derive(Debug, Clone)]
@@ -161,6 +162,7 @@ pub fn compile_check(file_path: &Path, lang: &str, timeout_secs: u64) -> Result<
         .map_or_else(|| mpsc::channel().1, drain_stream);
 
     let timeout = Duration::from_secs(timeout_secs.max(1));
+    #[cfg(not(target_arch = "wasm32"))]
     let status_code = if let Some(status) = child.wait_timeout(timeout)? {
         status.code().unwrap_or(1)
     } else {
@@ -175,6 +177,13 @@ pub fn compile_check(file_path: &Path, lang: &str, timeout_secs: u64) -> Result<
                 message: format!("Compilation timed out after {timeout_secs} seconds"),
             }],
         });
+    };
+    // WASM builds cannot spawn compilers: skip the check as if no compiler
+    // were installed (spawn fails before this point on wasm32 anyway).
+    #[cfg(target_arch = "wasm32")]
+    let status_code = {
+        let _ = (&mut child, &timeout);
+        0
     };
 
     let stderr = String::from_utf8_lossy(&stderr_rx.recv().unwrap_or_default()).to_string();
