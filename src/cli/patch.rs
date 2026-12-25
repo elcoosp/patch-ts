@@ -177,6 +177,27 @@ fn apply_patch_to_file_inner(
             }
         }
     }
+    // docs/patch-ts-v1.16.0.md §3.2 Shadow Editor: with --validate-first the
+    // original and patched content are snapshotted through the file's real
+    // language server (found on PATH via the default table); a patch that
+    // introduces errors the baseline did not have is rolled back. Without a
+    // server on PATH the stage degrades to a passing skip (§6).
+    if args.validate_first && patched != original {
+        let stage = crate::gate::gate_lsp(
+            file_path,
+            &original,
+            &patched,
+            &crate::gate::LspGateConfig::default(),
+            args.compile_timeout,
+        );
+        if !stage.passed {
+            std::fs::write(file_path, &original)?;
+            anyhow::bail!(
+                "Patch introduced new language-server diagnostics:\n{}",
+                stage.details
+            );
+        }
+    }
     let cross_file_warnings = if args.cross_file {
         collect_cross_file_warnings(args)
     } else {
