@@ -23,23 +23,32 @@ pub fn handle_gate(args: &GateArgs) -> Result<()> {
     let adversarial_iterations = args
         .adversarial_iterations
         .unwrap_or(crate::gate::ADVERSARIAL_DEFAULT_ITERATIONS);
+    // docs/patch-ts-v1.16.0.md §3.1: the `lsp` stage honours the
+    // `--lsp-command`/`--lsp-args` overrides; without them the per-language
+    // default table applies.
+    let lsp_config = crate::gate::LspGateConfig {
+        command: args.lsp_command.clone(),
+        args: args.lsp_args.clone(),
+    };
     let result = if args.parallel {
-        crate::gate::run_gate_parallel(
+        crate::gate::run_gate_parallel_with_lsp(
             &stages,
             file_path,
             &old,
             &new,
             args.compile_timeout,
             adversarial_iterations,
+            &lsp_config,
         )?
     } else {
-        crate::gate::run_gate(
+        crate::gate::run_gate_with_lsp(
             &stages,
             file_path,
             &old,
             &new,
             args.compile_timeout,
             adversarial_iterations,
+            &lsp_config,
         )?
     };
     if args.report.markdown {
