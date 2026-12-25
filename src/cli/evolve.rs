@@ -72,6 +72,11 @@ pub fn handle_evolve(args: &EvolveArgs) -> Result<()> {
             entity_body: false,
             preserve_comments: false,
             preserve_orphan_comments: false,
+            visual: crate::cli::types::VisualToggles {
+                theme: Some("dark".to_string()),
+                no_color: false,
+                no_word_diff: false,
+            },
         };
         super::patch::apply_patch_to_file(file_path, &patch_args)?;
         println!("Evolutionary patch applied to {}", args.file);
