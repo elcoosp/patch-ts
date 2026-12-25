@@ -5,7 +5,6 @@
 // sandbox.
 pub mod adaptive;
 pub mod api;
-pub mod ast;
 pub mod attest;
 pub mod audit;
 pub mod cli;
@@ -17,53 +16,38 @@ pub mod coverage;
 pub mod crossfile;
 pub mod curiosity;
 pub mod dashboard;
-pub mod diagnostics;
 pub mod diff_view;
 pub mod evolve;
 pub mod extract;
 pub mod file;
 pub mod fix;
-pub mod fs;
 pub mod gate;
-pub mod heal;
 pub mod highlight;
 pub mod history;
 pub mod history_adaptive;
-pub mod identifier;
-pub mod indent;
 pub mod invariant;
 pub mod knowledge;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
 pub mod lsp_client;
-pub mod marker;
-pub mod matching;
-pub mod matching_flex;
 pub mod mcp;
 pub mod mcp_gateway;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp_http;
-pub mod num;
 pub mod patch;
 pub mod patchex;
 pub mod pipeline;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod plugin;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod plugin_bindings;
 pub mod provenance;
 pub mod recall;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod remote;
 pub mod render_md;
-pub mod repair;
 pub mod review;
 pub mod sanitize;
 pub mod scitt;
 pub mod score;
 pub mod scorecard;
 pub mod security;
-pub mod semdiff;
 pub mod session;
 pub mod spec_validate;
 pub mod symbols;
@@ -73,6 +57,19 @@ pub mod validate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod watch;
 pub mod word_diff;
+
+// Slice 1 of docs/patch-ts-v1.17.0.md §4 Phase 1: the AST, matching, repair,
+// plugin, filesystem and semantic-diff domain now lives in the real
+// `patch-ts-core` crate. Re-exported here so every existing public path
+// (`patch_ts::ast`, `patch_ts::heal`, `patch_ts::identifier`, ...) keeps
+// resolving unchanged (§2 G5).
+pub use patch_ts_core::identifiers as identifier;
+pub use patch_ts_core::repair::heal;
+pub use patch_ts_core::{
+    ast, diagnostics, fs, indent, marker, matching, matching_flex, num, repair, semdiff,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use patch_ts_core::{plugin, plugin_bindings};
 
 pub use cli::run;
 pub mod verify;
