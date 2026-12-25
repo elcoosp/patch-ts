@@ -1,14 +1,6 @@
-use crate::symbols::SymbolIndex;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::path::Path;
 use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator};
-
-#[derive(Debug, Clone)]
-pub struct CallSite {
-    pub file: String,
-    pub line: usize,
-    pub column: usize,
-}
 
 #[derive(Debug, Clone)]
 pub struct CallEdge {
@@ -179,19 +171,6 @@ pub fn extract_calls(
     Ok(calls)
 }
 
-#[must_use]
-pub fn build_project_index(_root: &Path) -> HashMap<String, SymbolIndex> {
-    HashMap::new()
-}
-
-#[must_use]
-pub fn find_callers<S: ::std::hash::BuildHasher>(
-    _func_name: &str,
-    _index: &HashMap<String, SymbolIndex, S>,
-) -> Vec<CallSite> {
-    vec![]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,13 +239,5 @@ mod tests {
             !graph.callers_of("helper").is_empty(),
             "expected at least one caller of helper"
         );
-    }
-
-    #[test]
-    fn stub_builders_return_empty() {
-        let dir = tempdir().unwrap();
-        assert!(build_project_index(dir.path()).is_empty());
-        let index = build_project_index(dir.path());
-        assert!(find_callers("anything", &index).is_empty());
     }
 }
