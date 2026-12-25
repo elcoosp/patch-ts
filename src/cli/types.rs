@@ -91,6 +91,40 @@ pub struct VerifyArgs {
     pub json: bool,
 }
 
+/// Colour and word-highlight toggles for commands that print the visual diff
+/// view (docs/patch-ts-v1.11.0.md §4.1, §4.2, §6.1).
+#[derive(clap::Args, Debug, Clone)]
+pub struct VisualToggles {
+    /// Syntect theme for the diff view (§4.1): `dark`, `light`,
+    /// `deuteranopia`, `highcontrast`.
+    #[arg(long, default_value = "dark")]
+    pub theme: Option<String>,
+    /// Disable all colour output (§6.1); also honours `NO_COLOR`/`CLICOLOR=0`.
+    #[arg(long)]
+    pub no_color: bool,
+    /// Disable word-level token highlights in the diff view (§4.2).
+    #[arg(long)]
+    pub no_word_diff: bool,
+}
+
+/// Markdown report toggle for commands that can emit PR-ready documents
+/// (docs/patch-ts-v1.11.0.md §4.4).
+#[derive(clap::Args, Debug, Clone)]
+pub struct ReportToggles {
+    /// Render the report as a Markdown document instead of the terminal view.
+    #[arg(long)]
+    pub markdown: bool,
+}
+
+/// Colour master switch for commands that colourise their terminal output
+/// (docs/patch-ts-v1.11.0.md §4.1, §6.1).
+#[derive(clap::Args, Debug, Clone)]
+pub struct ColourToggle {
+    /// Disable all colour output (§6.1); also honours `NO_COLOR`/`CLICOLOR=0`.
+    #[arg(long)]
+    pub no_color: bool,
+}
+
 #[derive(Parser, Debug)]
 pub struct ReviewArgs {
     #[arg(short, long)]
@@ -105,6 +139,12 @@ pub struct ReviewArgs {
     pub dashboard: bool,
     #[arg(long)]
     pub json: bool,
+    /// Terminal report format toggle.
+    #[command(flatten)]
+    pub report: ReportToggles,
+    /// Diff-view colour, theme and word-highlight controls.
+    #[command(flatten)]
+    pub visual: VisualToggles,
 }
 
 #[derive(Parser, Debug)]
@@ -151,6 +191,13 @@ pub struct ScoreArgs {
     pub cross_file_impact: Option<usize>,
     #[arg(long)]
     pub json: bool,
+    /// Render the scorecard as a Markdown table (docs/patch-ts-v1.11.0.md
+    /// §4.4) with plain-text bars instead of ANSI colour.
+    #[arg(long)]
+    pub markdown: bool,
+    /// Disable all colour output (§6.1); also honours `NO_COLOR`/`CLICOLOR=0`.
+    #[arg(long)]
+    pub no_color: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -174,11 +221,19 @@ pub struct GateArgs {
     #[arg(long)]
     pub parallel: bool,
     #[arg(long)]
-    pub markdown: bool,
-    #[arg(long)]
     pub lsp_command: Option<String>,
     #[arg(long)]
     pub lsp_args: Option<String>,
+    /// Terminal report format toggle.
+    #[command(flatten)]
+    pub report: ReportToggles,
+    /// Colour master switch.
+    #[command(flatten)]
+    pub colour: ColourToggle,
+    /// Number of adversarial corruption cases for the `adversarial` stage
+    /// (docs/patch-ts-v1.15.0.md §4.2; default 5).
+    #[arg(long)]
+    pub adversarial_iterations: Option<usize>,
 }
 
 #[derive(Parser, Debug)]
@@ -317,6 +372,9 @@ pub struct ImpactArgs {
     pub recursive: bool,
     #[arg(long)]
     pub json: bool,
+    /// Disable all colour output (§6.1); also honours `NO_COLOR`/`CLICOLOR=0`.
+    #[arg(long)]
+    pub no_color: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -537,6 +595,11 @@ pub struct PatchArgs {
 
     #[arg(long, requires = "preserve_comments")]
     pub preserve_orphan_comments: bool,
+
+    /// Diff-view colour, theme and word-highlight controls
+    /// (docs/patch-ts-v1.11.0.md §4.1, §4.2, §6.1).
+    #[command(flatten)]
+    pub visual: VisualToggles,
 }
 
 #[derive(Parser, Debug)]
@@ -595,4 +658,7 @@ pub struct ExplainArgs {
     pub json: bool,
     #[arg(long, default_value = "dark")]
     pub theme: Option<String>,
+    /// Disable all colour output (§6.1); also honours `NO_COLOR`/`CLICOLOR=0`.
+    #[arg(long)]
+    pub no_color: bool,
 }
