@@ -3,8 +3,12 @@ name = "sample-plugin"
 version = "0.1.0"
 edition = "2021"
 
+# Plugin projects are standalone templates, not members of the patch-ts
+# workspace; the empty table stops cargo's workspace auto-inference.
+[workspace]
+
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-wit-bindgen = "0.41"
+wit-bindgen = "0.63"
