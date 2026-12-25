@@ -71,6 +71,16 @@
 - Added integration tests covering content‑based patches, SEARCH/REPLACE blocks, entity body replacement, and hunk‑fuzzy diffs.
 - Updated module structure: `src/patchex.rs`, `src/matching_flex.rs`, `src/cli/heritage.rs`, `src/patch/node_patch.rs`.
 
+## v1.16.0 (2026-04-25)
+
+### Added
+- **`gate --stages lsp`** (docs/patch-ts-v1.16.0.md §3.1): the gate now actually spawns the language server for the file's language (`rust-analyzer`, `typescript-language-server`, `pyright-langserver`, `gopls`, with the spec's fallbacks), performs the LSP `initialize` handshake, sends `textDocument/didOpen` and collects diagnostics (LSP 3.17 pull request with `publishDiagnostics` fallback). The previously dead `--lsp-command`/`--lsp-args` flags override the per-language table; a server missing from `PATH` degrades to a passing `skipped` result, while an explicitly configured command that cannot be spawned fails the stage.
+- **Shadow Editor** (docs/patch-ts-v1.16.0.md §3.2): `gate --stages lsp` compares diagnostics for `--old` vs `--new` in one server session (`textDocument/didChange`) and fails only on errors the baseline did not have; `patch --validate-first` runs the same shadow check against the real language server found on `PATH` and rolls the patch back when it would introduce new errors.
+- `tests/lsp_gate_tests.rs` drives the real binary against `tests/fixtures/fake_lsp_server.py`, a real external process speaking LSP over stdio; `benches/lsp_benchmark.rs` measures server resolution and pre/post diagnostic diffing; `cargo run --example lsp_gate` demonstrates the stage through the library API.
+
+### Documented
+- `docs/lsp-gate.md` (LSP gate + Shadow Editor usage) and `docs/owasp-security.md` (OWASP stages + MCP gateway policy reference) complete the v1.16.0 documentation checklist; README gains the `gate --stages lsp` section.
+
 ## v1.13.0 (2026-04-24)
 
 ### Added
