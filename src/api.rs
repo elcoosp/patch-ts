@@ -114,7 +114,8 @@ pub fn balance_content(
     if errors.is_empty() {
         anyhow::bail!("content has syntax errors that are not delimiter problems");
     }
-    let Some((repaired, actions, cost)) = minimum_cost_repair(content, &errors, language, max_cost)
+    let Some((repaired, actions, cost)) =
+        minimum_cost_repair(content, &errors, language, max_cost, true)
     else {
         anyhow::bail!("unable to balance content within max_cost {max_cost}");
     };
@@ -152,6 +153,64 @@ pub fn validate_content(content: &str, language: &mut dyn Language) -> SyntaxRep
 pub fn language_from_extension(extension: &str) -> Result<Box<dyn Language>> {
     crate::ast::detect_language(std::path::Path::new(&format!("inline.{extension}")))
         .with_context(|| format!("unsupported extension {extension:?}"))
+}
+
+/// Apply a line-anchored literal patch to `content` in memory: replace the
+/// exact text of `line` (1-based) with `new`, then verify the result still
+/// parses. This is the file-free twin of the CLI's literal patch, used by the
+/// WASM binding where no filesystem is available (docs/patch-ts-v1.10.0.md
+/// §3.5) and by any embedder that holds content in memory.
+///
+/// With `force` set the syntax verification is skipped, mirroring the CLI's
+/// `--force`.
+///
+/// # Errors
+///
+/// Returns an error when `content` is empty, `line` is out of range, the line
+/// does not equal `expected`, or (unless forced) the patched content no longer
+/// parses.
+pub fn apply_literal_patch_content(
+    content: &str,
+    line: usize,
+    expected: &str,
+    new: &str,
+    language: &mut dyn Language,
+    force: bool,
+) -> Result<String> {
+    let lines: Vec<&str> = content.lines().collect();
+    if lines.is_empty() {
+        anyhow::bail!("content is empty, cannot patch line {line}");
+    }
+    let idx = line.saturating_sub(1);
+    if idx >= lines.len() {
+        anyhow::bail!(
+            "line {line} out of range (content has {} lines)",
+            lines.len()
+        );
+    }
+    if lines[idx] != expected {
+        anyhow::bail!(
+            "expected line {line} to be {expected:?}, but found {:?}",
+            lines[idx]
+        );
+    }
+    let mut patched: Vec<&str> = lines.clone();
+    for (i, new_line) in new.lines().enumerate() {
+        if i == 0 {
+            patched[idx] = new_line;
+        } else {
+            patched.insert(idx + i, new_line);
+        }
+    }
+    let trailing_newline = if content.ends_with('\n') { "\n" } else { "" };
+    let patched = format!("{}{trailing_newline}", patched.join("\n"));
+    if !force {
+        let check = language.parse(&patched);
+        if !language.is_valid(&check) {
+            anyhow::bail!("patch introduced a syntax error; content left unchanged");
+        }
+    }
+    Ok(patched)
 }
 
 #[cfg(test)]
