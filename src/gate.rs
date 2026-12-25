@@ -120,6 +120,93 @@ fn gate_semdiff(file_path: &Path, old_content: &str, new_content: &str) -> Stage
     }
 }
 
+/// Default number of adversarial corruption cases run by
+/// [`gate_adversarial`] (docs/patch-ts-v1.15.0.md §8: "default 5").
+pub const ADVERSARIAL_DEFAULT_ITERATIONS: usize = 5;
+
+/// One deterministic syntax-fuzz corruption: a name and the transform that
+/// applies it to a source string (docs/patch-ts-v1.15.0.md §4.2).
+type CorruptionCase = (&'static str, &'static dyn Fn(&str) -> String);
+
+/// Stress the patched content with deterministic syntax-fuzz corruptions and
+/// require the tree-sitter validator to catch every one
+/// (docs/patch-ts-v1.15.0.md §4.2: "stress-tests patches with edge-case
+/// inputs before they reach the test suite").
+///
+/// The spec's runtime-input variant (calling generated function arguments)
+/// needs an executable harness a static gate does not have, so the stage
+/// implements the spec's own syntax-fuzzing fallback: an extra delimiter, a
+/// deleted delimiter and an unterminated string, each of which must be
+/// detected as a syntax error. The unmutated patched content must itself
+/// parse cleanly — that precondition is the real catch for malformed patches.
+#[must_use]
+pub fn gate_adversarial(file_path: &Path, new_content: &str, iterations: usize) -> StageResult {
+    let mut lang = match crate::ast::detect_language(file_path) {
+        Ok(lang) => lang,
+        Err(e) => {
+            return StageResult {
+                name: "adversarial".to_string(),
+                passed: false,
+                details: format!("unsupported language: {e}"),
+            };
+        }
+    };
+    // Precondition: the patched content itself must be syntactically valid.
+    let parse_result = lang.parse(new_content);
+    if !lang.is_valid(&parse_result) {
+        return StageResult {
+            name: "adversarial".to_string(),
+            passed: false,
+            details: "patched content is not syntactically valid".to_string(),
+        };
+    }
+
+    // Deterministic corruptions; every one must be detected by the validator.
+    let corruptions: [CorruptionCase; 3] = [
+        (
+            "extra_delimiter",
+            &(|c: &str| format!("{c}\n}}")) as &dyn Fn(&str) -> String,
+        ),
+        (
+            "missing_delimiter",
+            &(|c: &str| c.replacen('}', "", 1)) as &dyn Fn(&str) -> String,
+        ),
+        (
+            "unterminated_string",
+            &(|c: &str| format!("{c}\nlet _ = \"unclosed;")) as &dyn Fn(&str) -> String,
+        ),
+    ];
+    let count = iterations.clamp(1, corruptions.len());
+    let mut undetected: Vec<&str> = Vec::new();
+    let mut run = 0usize;
+    for (name, corrupt) in corruptions.iter().take(count) {
+        let mutated = corrupt(new_content);
+        if mutated == new_content {
+            // The corruption is a no-op for this language (e.g. a missing `}`
+            // means nothing to an indentation-delimited language); skip it.
+            continue;
+        }
+        run += 1;
+        let parsed = lang.parse(&mutated);
+        if lang.is_valid(&parsed) {
+            undetected.push(name);
+        }
+    }
+    if undetected.is_empty() {
+        StageResult {
+            name: "adversarial".to_string(),
+            passed: true,
+            details: format!("{run} adversarial corruptions detected; content parses cleanly"),
+        }
+    } else {
+        StageResult {
+            name: "adversarial".to_string(),
+            passed: false,
+            details: format!("corruption undetected by the syntax validator: {undetected:?}"),
+        }
+    }
+}
+
 fn gate_test() -> Result<StageResult> {
     let status = std::process::Command::new("just").arg("test").status()?;
     let passed = status.success();
@@ -141,9 +228,15 @@ fn run_stage(
     old_content: &str,
     new_content: &str,
     timeout: u64,
+    adversarial_iterations: usize,
 ) -> Result<StageResult> {
     match name {
         "syntax" => Ok(gate_syntax(file_path, new_content)),
+        "adversarial" => Ok(gate_adversarial(
+            file_path,
+            new_content,
+            adversarial_iterations,
+        )),
         "compile" => gate_compile(file_path, timeout),
         "cross\u{2011}file" | "cross_file" => {
             Ok(gate_cross_file(file_path, old_content, new_content))
@@ -184,6 +277,7 @@ pub fn run_gate_parallel(
     old_content: &str,
     new_content: &str,
     timeout: u64,
+    adversarial_iterations: usize,
 ) -> Result<GateResult> {
     let results: Vec<StageResult> = stages
         .iter()
@@ -193,10 +287,12 @@ pub fn run_gate_parallel(
             let old = old_content.to_string();
             let new = new_content.to_string();
             // Each stage runs in its own scope
-            run_stage(&name, &fp, &old, &new, timeout).unwrap_or_else(|e| StageResult {
-                name: name.clone(),
-                passed: false,
-                details: format!("Error: {e}"),
+            run_stage(&name, &fp, &old, &new, timeout, adversarial_iterations).unwrap_or_else(|e| {
+                StageResult {
+                    name: name.clone(),
+                    passed: false,
+                    details: format!("Error: {e}"),
+                }
             })
         })
         .collect();
@@ -219,11 +315,19 @@ pub fn run_gate(
     old_content: &str,
     new_content: &str,
     timeout: u64,
+    adversarial_iterations: usize,
 ) -> Result<GateResult> {
     let mut results = Vec::new();
     let mut all_passed = true;
     for stage in stages {
-        let result = run_stage(stage, file_path, old_content, new_content, timeout)?;
+        let result = run_stage(
+            stage,
+            file_path,
+            old_content,
+            new_content,
+            timeout,
+            adversarial_iterations,
+        )?;
         if !result.passed {
             all_passed = false;
         }
@@ -425,12 +529,40 @@ mod tests {
         assert!(!result.passed);
     }
 
+    /// docs/patch-ts-v1.15.0.md §4.2: the adversarial stage passes valid
+    /// content and fails content that is already syntactically broken.
+    #[test]
+    fn test_gate_adversarial_stage() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("demo.rs");
+        fs::write(&file_path, "fn main() {\n    let x = 1;\n}\n").unwrap();
+        let passed = gate_adversarial(&file_path, "fn main() {\n    let x = 1;\n}\n", 5);
+        assert!(passed.passed, "valid content must pass: {}", passed.details);
+
+        let broken = "fn main() {\n    let x = 1;\n";
+        fs::write(&file_path, broken).unwrap();
+        let failed = gate_adversarial(&file_path, broken, 5);
+        assert!(
+            !failed.passed,
+            "broken content must fail the stage: {}",
+            failed.details
+        );
+    }
+
     #[test]
     fn test_run_gate_syntax_only() {
         let dir = tempdir().unwrap();
         let file_path = dir.path().join("test.rs");
         fs::write(&file_path, "fn main() {}").unwrap();
-        let result = run_gate(&["syntax".to_string()], &file_path, "", "fn main() {}", 30).unwrap();
+        let result = run_gate(
+            &["syntax".to_string()],
+            &file_path,
+            "",
+            "fn main() {}",
+            30,
+            ADVERSARIAL_DEFAULT_ITERATIONS,
+        )
+        .unwrap();
         assert!(result.passed);
         assert_eq!(result.stages.len(), 1);
     }
@@ -446,6 +578,7 @@ mod tests {
             "",
             "fn main() {}",
             30,
+            ADVERSARIAL_DEFAULT_ITERATIONS,
         )
         .unwrap();
         assert_eq!(result.stages.len(), 2);
