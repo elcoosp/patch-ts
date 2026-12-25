@@ -6,3 +6,6 @@ description = "gate re‑export crate"
 
 [dependencies]
 patch-ts = { path = "../.." }
+
+[lints]
+workspace = true
