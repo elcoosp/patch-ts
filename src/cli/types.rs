@@ -159,6 +159,14 @@ pub struct GateArgs {
     pub stages: String,
     #[arg(short, long)]
     pub file: String,
+    /// Pre-patch content for content-comparing stages such as `cross_file`
+    /// (defaults to the file's current content).
+    #[arg(long)]
+    pub old: Option<String>,
+    /// Post-patch content for content-comparing stages (defaults to the
+    /// file's current content).
+    #[arg(long)]
+    pub new: Option<String>,
     #[arg(long)]
     pub json: bool,
     #[arg(long, default_value = "30")]
