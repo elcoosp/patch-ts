@@ -45,11 +45,18 @@ pub fn run_review(file_path: &Path, old: &str, new: &str) -> ReviewReport {
         "semdiff".to_string(),
     ];
 
-    let gate_result: GateResult = run_gate_parallel(&stages, file_path, old, new, 30)
-        .unwrap_or_else(|_| GateResult {
-            passed: false,
-            stages: vec![],
-        });
+    let gate_result: GateResult = run_gate_parallel(
+        &stages,
+        file_path,
+        old,
+        new,
+        30,
+        crate::gate::ADVERSARIAL_DEFAULT_ITERATIONS,
+    )
+    .unwrap_or_else(|_| GateResult {
+        passed: false,
+        stages: vec![],
+    });
 
     let findings: Vec<AgentFinding> = gate_result
         .stages
