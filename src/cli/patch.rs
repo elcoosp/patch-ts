@@ -37,19 +37,10 @@ pub fn expand_files(pattern: &str) -> Result<Vec<PathBuf>> {
 /// Panics when the documented invariant is violated.
 pub fn apply_patch_to_file(file_path: &Path, args: &PatchArgs) -> Result<()> {
     let Ok(mut lang) = crate::ast::detect_language(file_path) else {
-        let ext = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        if ext == "toml" || ext == "json" {
-            let old = args
-                .old
-                .as_deref()
-                .ok_or_else(|| anyhow::anyhow!("--old required for .{ext}"))?;
-            let new = args
-                .new
-                .as_deref()
-                .ok_or_else(|| anyhow::anyhow!("--new required for .{ext}"))?;
-            return crate::patch::full_file_replace(file_path, old, new, args.dry_run);
-        }
-        anyhow::bail!("Unsupported file extension .{ext}");
+        anyhow::bail!(
+            "Unsupported file extension .{}",
+            file_path.extension().and_then(|e| e.to_str()).unwrap_or("")
+        );
     };
     let _manager = FileManager::new(!args.no_backup);
     let mut options = PatchOptions {
@@ -159,6 +150,17 @@ fn perform_patch_operation(
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("--content required"))?;
         insert_lines(file_path, after, content, options)
+    } else if let (Some(symbol), Some(new), true) = (
+        args.symbol.as_deref(),
+        args.new.as_deref(),
+        is_config_extension(file_path),
+    ) {
+        // Structural dotted-path patching for TOML/JSON
+        // (docs/patch-ts-v1.10.0.md §3.4): the symbol names a value path,
+        // `--old` verifies the current value, `--new` replaces it. Checked
+        // before the content-based branch so `--old`/`--new` on a config file
+        // are interpreted as path-anchored values, not free text.
+        crate::patch::apply_config_value_patch(file_path, symbol, args.old.as_deref(), new, options)
     } else if let (None, Some(old), Some(new)) =
         (args.line, args.old.as_deref(), args.new.as_deref())
     {
@@ -362,6 +364,15 @@ fn preserve_comments_after_patch(
         }
         Err(e) => eprintln!("Warning: failed to preserve comments: {e}"),
     }
+}
+
+/// Whether `file` is a config format with dotted-path value patching
+/// (docs/patch-ts-v1.10.0.md §3.4).
+fn is_config_extension(file_path: &Path) -> bool {
+    matches!(
+        file_path.extension().and_then(|e| e.to_str()),
+        Some("toml" | "tml" | "json")
+    )
 }
 
 /// Detect call sites of functions renamed by the patch.
