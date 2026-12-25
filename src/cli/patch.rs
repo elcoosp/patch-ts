@@ -149,6 +149,10 @@ fn apply_patch_to_file_inner(
         ..Default::default()
     };
     let original = std::fs::read_to_string(file_path)?;
+    if args.validate_first && !pre_validate_patch(file_path, args, &mut *lang, &original)? {
+        // docs/patch-ts-v1.15.0.md §4.4: "Return exit code 3".
+        std::process::exit(3);
+    }
     perform_patch_operation(file_path, args, &mut options, &mut *lang)?;
     let patched = std::fs::read_to_string(file_path)?;
     if !args.no_compile_check {
@@ -196,14 +200,95 @@ fn apply_patch_to_file_inner(
     if args.preserve_comments {
         preserve_comments_after_patch(file_path, &original, args, &mut *lang);
     }
-    if effects == SideEffects::Emit {
-        report_patch_outcome(args, &options, cross_file_warnings)?;
-    }
-    Ok(PatchOutcome {
+    let outcome = PatchOutcome {
         changed: patched != original,
         original,
         patched,
-    })
+    };
+    if effects == SideEffects::Emit {
+        report_patch_outcome(args, &options, cross_file_warnings, &outcome, file_path)?;
+    }
+    Ok(outcome)
+}
+
+/// docs/patch-ts-v1.15.0.md §4.4 pre-patch validation: stage the patch on a
+/// temporary copy, apply it there and parse the proposed content with
+/// tree-sitter BEFORE the real file is touched. When the proposal breaks
+/// syntax, print the recall context and exit with code 3 (the caller never
+/// returns); otherwise the patch proceeds normally. Staging failures (disk,
+/// match failures) are surfaced by the real run and do not abort here.
+///
+/// # Panics
+///
+/// Panics if the recall context cannot be generated for a rejected patch
+/// (invariant violation).
+fn pre_validate_patch(
+    file_path: &Path,
+    args: &PatchArgs,
+    lang: &mut dyn Language,
+    original: &str,
+) -> Result<bool> {
+    let extension = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("txt");
+    let Ok(staging) = tempfile::Builder::new()
+        .prefix("patch-ts-validate-")
+        .suffix(&format!(".{extension}"))
+        .tempfile()
+    else {
+        return Ok(true);
+    };
+    if std::fs::write(staging.path(), original).is_err() {
+        return Ok(true);
+    }
+    // Force + no-compile-check on the staging copy: validation here is
+    // syntax-level by design (§4.4 "Parse it with tree-sitter"), so the
+    // staged run must not self-reject the proposal before the check.
+    let staged_args = PatchArgs {
+        validate_first: false,
+        force: true,
+        no_compile_check: true,
+        ..args.clone()
+    };
+    let proposed_valid =
+        match apply_patch_to_file_inner(staging.path(), &staged_args, SideEffects::Skip) {
+            Ok(outcome) if !outcome.changed => true,
+            Ok(_) => match std::fs::read_to_string(staging.path()) {
+                Ok(proposed) => {
+                    let parsed = lang.parse(&proposed);
+                    lang.is_valid(&parsed)
+                }
+                Err(_) => false,
+            },
+            Err(_) => true,
+        };
+    if proposed_valid {
+        return Ok(true);
+    }
+    let mut query = crate::recall::RecallQuery::new(
+        file_path,
+        args.line.unwrap_or(1),
+        args.old.as_deref().unwrap_or(""),
+        args.new.as_deref().unwrap_or(""),
+        "E006",
+    );
+    query.error_message = Some("Pre-patch validation failed");
+    let recall_ctx = crate::recall::generate_recall_context(&query, lang)
+        .unwrap_or_else(|e| panic!("Failed to generate recall: {e}"));
+    if args.json {
+        let output = serde_json::json!({
+            "patch_applied": false,
+            "validated": false,
+            "recall_id": recall_ctx.recall_id
+        });
+        println!("{}", serde_json::to_string_pretty(&output)?);
+    } else {
+        println!("Pre-patch validation failed: the proposed content has syntax errors.");
+        println!("Recall ID: {}", recall_ctx.recall_id);
+    }
+    // The caller exits with code 3 (docs/patch-ts-v1.15.0.md §4.4).
+    Ok(false)
 }
 
 /// Dispatch the requested patch operation based on which CLI arguments are set.
@@ -506,7 +591,9 @@ fn collect_cross_file_warnings(args: &PatchArgs) -> Vec<String> {
         .collect()
 }
 
-/// Emit the patch outcome as JSON diagnostics or as stderr warnings.
+/// Emit the patch outcome as JSON diagnostics, or as the v1.11.0 visual
+/// output: stderr warnings followed by the gutter/word-diff view of the
+/// change (docs/patch-ts-v1.11.0.md §4.1, §4.2, §4.6).
 ///
 /// # Errors
 ///
@@ -515,6 +602,8 @@ fn report_patch_outcome(
     args: &PatchArgs,
     options: &PatchOptions,
     cross_file_warnings: Vec<String>,
+    outcome: &PatchOutcome,
+    file_path: &Path,
 ) -> Result<()> {
     if args.json {
         let mut diag = JsonDiagnostic::success();
@@ -526,10 +615,37 @@ fn report_patch_outcome(
             diag.warnings = Some(cross_file_warnings);
         }
         println!("{}", serde_json::to_string(&diag)?);
-    } else if !cross_file_warnings.is_empty() {
-        eprintln!("Cross‑file warnings:");
-        for warn in &cross_file_warnings {
-            eprintln!("  {warn}");
+    } else {
+        if !cross_file_warnings.is_empty() {
+            eprintln!("Cross‑file warnings:");
+            for warn in &cross_file_warnings {
+                eprintln!("  {warn}");
+            }
+        }
+        if outcome.changed {
+            let extension = file_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("txt");
+            // Re-read so the view reflects any post-patch passes (e.g.
+            // `--preserve-comments`) that touched the file after the patch.
+            let patched =
+                std::fs::read_to_string(file_path).unwrap_or_else(|_| outcome.patched.clone());
+            let view_options = crate::diff_view::DiffViewOptions {
+                theme: args.visual.theme.clone(),
+                colour: crate::diff_view::colour_requested(args.visual.no_color),
+                word_diff: !args.visual.no_word_diff,
+            };
+            println!("Changes applied to {}:", file_path.display());
+            print!(
+                "{}",
+                crate::diff_view::render_diff_view(
+                    &outcome.original,
+                    &patched,
+                    extension,
+                    &view_options
+                )
+            );
         }
     }
     Ok(())
