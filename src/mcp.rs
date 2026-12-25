@@ -405,6 +405,7 @@ fn read_project_resource(uri: &str, id: &Value) -> Value {
                     &content,
                     &content,
                     30,
+                    crate::gate::ADVERSARIAL_DEFAULT_ITERATIONS,
                 ) {
                     Ok(result) => resource_read(uri, id, &json!(result)),
                     Err(e) => json!({"error": format!("Gate failed: {e}")}),
@@ -630,6 +631,11 @@ fn handle_patch_tool(args: &Value) -> Value {
         entity_body: false,
         preserve_comments: false,
         preserve_orphan_comments: false,
+        visual: crate::cli::types::VisualToggles {
+            theme: Some("dark".to_string()),
+            no_color: true,
+            no_word_diff: false,
+        },
     };
     let path = PathBuf::from(file);
     match apply_patch_to_file(&path, &cli_args) {
@@ -773,7 +779,14 @@ fn handle_gate_tool(args: &Value) -> Value {
         .filter(|s| !s.is_empty())
         .collect();
     if let Ok(content) = std::fs::read_to_string(file) {
-        match crate::gate::run_gate(&stages, std::path::Path::new(file), &content, &content, 30) {
+        match crate::gate::run_gate(
+            &stages,
+            std::path::Path::new(file),
+            &content,
+            &content,
+            30,
+            crate::gate::ADVERSARIAL_DEFAULT_ITERATIONS,
+        ) {
             Ok(res) => {
                 json!({"jsonrpc":"2.0","id":null,"result":{"content":[{"type":"text","text":serde_json::to_string(&res).unwrap_or_default()}]}})
             }
