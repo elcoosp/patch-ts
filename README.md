@@ -70,6 +70,10 @@ patch-ts patch --file src/main.rs --line 10 --old "let port = 3000;" --new "let 
 # Content‑based replacement (no line number required)
 patch-ts patch --file src/main.rs --old "fn old() { do_thing(); }" --new "fn old() { do_other(); }"
 
+# Interactive TUI review: patch a staging copy, preview the diff (semantic
+# changes highlighted) and write back only after you accept
+patch-ts patch --file src/main.rs --old "fn old() { do_thing(); }" --new "fn old() { do_other(); }" --tui
+
 # SEARCH/REPLACE block via heredoc
 patch-ts patch --file src/main.rs --line 1 << 'EOF'
 <<< SEARCH
