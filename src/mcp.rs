@@ -226,6 +226,7 @@ fn resource_list() -> Value {
         {"uri":"patch-ts://review","name":"Code Review","mimeType":"text/html"},
         {"uri":"patch-ts://entities/{file}","name":"Entity listing"},
         {"uri":"patch-ts://impact/{symbol}?recursive=true","name":"Call graph lookup"},
+        {"uri":"patch-ts://knowledge/{symbol}","name":"Knowledge graph entry"},
         {"uri":"patch-ts://semdiff/{file}","name":"Semantic diff"},
         {"uri":"patch-ts://coverage/{file}","name":"Coverage report"},
         {"uri":"patch-ts://gate/{file}","name":"Gate results"},
@@ -288,8 +289,76 @@ fn read_resource(uri: &str, id: &Value) -> Value {
             let result: Vec<_> = edges.iter().map(|e| json!({"file": e.caller_file, "line": e.caller_line, "column": e.caller_column})).collect();
             json!({"jsonrpc":"2.0","id":id,"result":{"contents":[{"uri":uri,"text":serde_json::to_string(&result).unwrap_or_default(),"mimeType":"application/json"}]}})
         }
+        uri if uri.starts_with("patch-ts://knowledge/") => {
+            // Knowledge-graph entry for one symbol: definition plus direct
+            // callers and callees (docs/patch-ts-v1.10.0.md §3.7).
+            let symbol = uri.strip_prefix("patch-ts://knowledge/").unwrap_or("");
+            let graph = crate::knowledge::build_project_index(std::path::Path::new("."));
+            let definition = graph
+                .symbols
+                .get(symbol)
+                .map(|info| {
+                    json!({
+                        "kind": info.kind,
+                        "file": info.file,
+                        "line": info.line,
+                        "column": info.column,
+                    })
+                })
+                .unwrap_or(json!(null));
+            let inbound_calls: Vec<_> = graph
+                .callers_of(symbol)
+                .iter()
+                .map(|e| json!({"file": e.caller_file, "line": e.caller_line}))
+                .collect();
+            let outbound_calls = graph
+                .symbols
+                .get(symbol)
+                .map_or_else(Vec::new, |info| knowledge_callees(&graph, symbol, info));
+            let entry = json!({
+                "symbol": symbol,
+                "definition": definition,
+                "callers": inbound_calls,
+                "callees": outbound_calls,
+            });
+            json!({"jsonrpc":"2.0","id":id,"result":{"contents":[{"uri":uri,"text":serde_json::to_string(&entry).unwrap_or_default(),"mimeType":"application/json"}]}})
+        }
         _ => json!({"error":"Unknown resource"}),
     }
+}
+
+/// Callees of a symbol: knowledge-graph call sites whose line falls inside
+/// the symbol's own entity span in its defining file.
+fn knowledge_callees(
+    graph: &crate::knowledge::KnowledgeGraph,
+    symbol: &str,
+    info: &crate::knowledge::SymbolInfo,
+) -> Vec<String> {
+    let Ok(content) = std::fs::read_to_string(&info.file) else {
+        return Vec::new();
+    };
+    let Ok(entities) = crate::semdiff::extract_entities(&content, "rs") else {
+        return Vec::new();
+    };
+    let Some(entity) = entities.iter().find(|e| e.name == symbol) else {
+        return Vec::new();
+    };
+    let start_line = content[..entity.start_byte].matches('\n').count() + 1;
+    let end_line = content[..entity.end_byte].matches('\n').count() + 1;
+    let mut callees: Vec<String> = graph
+        .call_edges
+        .iter()
+        .filter(|edge| {
+            edge.caller_file == info.file
+                && edge.caller_line >= start_line
+                && edge.caller_line <= end_line
+                && edge.callee != symbol
+        })
+        .map(|edge| edge.callee.clone())
+        .collect();
+    callees.sort();
+    callees.dedup();
+    callees
 }
 
 fn handle_patch_tool(args: &Value) -> Value {
@@ -921,6 +990,43 @@ mod tests {
         assert!(history.is_array() || history.is_object());
         let provenance = read_resource("patch-ts://provenance", &json!(1));
         assert!(provenance.is_array() || provenance.is_object());
+    }
+
+    #[test]
+    fn resource_list_contains_knowledge_template() {
+        let resources = resource_list();
+        let list = resources.as_array().unwrap();
+        assert!(
+            list.iter()
+                .any(|r| r["uri"].as_str() == Some("patch-ts://knowledge/{symbol}"))
+        );
+    }
+
+    #[test]
+    fn knowledge_resource_returns_definition_and_edges() {
+        let content = read_resource("patch-ts://knowledge/heal_file", &json!(1));
+        let text = content["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or("{}");
+        let parsed: Value = serde_json::from_str(text).unwrap_or(json!({}));
+        assert_eq!(parsed["symbol"], "heal_file");
+        assert!(
+            parsed["definition"]["file"]
+                .as_str()
+                .unwrap_or("")
+                .contains("heal.rs"),
+            "definition: {}",
+            parsed["definition"]
+        );
+        assert!(parsed["callers"].is_array());
+        assert!(parsed["callees"].is_array());
+        // `heal_file` is called by the CLI handler in this repo, so the graph
+        // must report at least one caller.
+        assert!(
+            !parsed["callers"].as_array().unwrap().is_empty(),
+            "callers: {}",
+            parsed["callers"]
+        );
     }
 
     #[test]
