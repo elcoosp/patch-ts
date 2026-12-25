@@ -232,6 +232,12 @@ pub struct TuiApp {
     /// (docs/patch-ts-v1.10.0.md §3.2).
     pub semantic: SemanticHighlights,
     pub view_mode: ViewMode,
+    /// Shared vertical scroll offset of the side-by-side panes
+    /// (docs/patch-ts-v1.11.0.md §4.3: "Scrolling is synchronised").
+    pub scroll_offset: u16,
+    /// Aligned old→new line pairs feeding the side-by-side panes
+    /// (docs/patch-ts-v1.11.0.md §4.3).
+    pub aligned: Vec<crate::diff_view::LinePair>,
     pub editing: bool,
     pub accepted: bool,
     pub entities: Vec<String>,
@@ -245,12 +251,15 @@ impl TuiApp {
     #[must_use]
     pub fn new(original: String, patched: String, lang: &str) -> Self {
         let semantic = semantic_highlight_lines(&original, &patched, lang);
+        let aligned = crate::diff_view::aligned_line_pairs(&original, &patched);
         Self {
             original_content: original,
             new_content: patched,
             lang: lang.to_string(),
             semantic,
             view_mode: ViewMode::Stacked,
+            scroll_offset: 0,
+            aligned,
             editing: false,
             accepted: false,
             entities: vec!["(no entities)".to_string()],
@@ -311,6 +320,100 @@ impl TuiApp {
         ))
     }
 
+    /// Build the aligned side-by-side rows (docs/patch-ts-v1.11.0.md §4.3):
+    /// both panes carry line numbers, changed lines are vertically aligned by
+    /// [`crate::diff_view::aligned_line_pairs`], modified rows get word-level
+    /// highlights inside the line and pure additions/removals keep the
+    /// semantic yellow row highlight.
+    fn side_by_side_lines(&self) -> (Vec<Line<'static>>, Vec<Line<'static>>) {
+        use crate::diff_view::PairKind;
+        use crate::word_diff::{ChangeType, word_diff};
+        let semantic_row = || Style::default().bg(Color::Yellow).fg(Color::Black);
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        for pair in &self.aligned {
+            match pair.kind {
+                PairKind::Context => {
+                    let (num, text) = pair.old.as_ref().expect("context row has old text");
+                    let (rnum, rtext) = pair.new.as_ref().expect("context row has new text");
+                    left.push(Self::numbered_row(*num, text, Style::default()));
+                    right.push(Self::numbered_row(*rnum, rtext, Style::default()));
+                }
+                PairKind::Removed => {
+                    let (num, text) = pair.old.as_ref().expect("removed row has old text");
+                    left.push(Self::numbered_row(*num, text, semantic_row()));
+                    right.push(Self::blank_row());
+                }
+                PairKind::Added => {
+                    let (rnum, rtext) = pair.new.as_ref().expect("added row has new text");
+                    left.push(Self::blank_row());
+                    right.push(Self::numbered_row(*rnum, rtext, semantic_row()));
+                }
+                PairKind::Modified => {
+                    let (num, text) = pair.old.as_ref().expect("modified row has old text");
+                    let (rnum, rtext) = pair.new.as_ref().expect("modified row has new text");
+                    let (old_words, new_words) = word_diff(text, rtext);
+                    left.push(Self::word_row(
+                        *num,
+                        &old_words,
+                        ChangeType::Removed,
+                        Color::Red,
+                    ));
+                    right.push(Self::word_row(
+                        *rnum,
+                        &new_words,
+                        ChangeType::Added,
+                        Color::Green,
+                    ));
+                }
+            }
+        }
+        (left, right)
+    }
+
+    /// One pane row: right-aligned 1-based line number, divider and styled
+    /// text.
+    fn numbered_row(num: usize, text: &str, style: Style) -> Line<'static> {
+        Line::from(vec![
+            Span::styled(
+                format!("{:>4} \u{2502} ", num + 1),
+                Style::default().fg(Color::DarkGray),
+            ),
+            Span::styled(text.to_string(), style),
+        ])
+    }
+
+    /// Filler row keeping the opposite pane vertically aligned.
+    fn blank_row() -> Line<'static> {
+        Line::from(Span::styled(
+            format!("{:>4} \u{2502} ", ""),
+            Style::default().fg(Color::DarkGray),
+        ))
+    }
+    /// One pane row with word-level highlights: words whose change type
+    /// matches `mark` get the `mark_colour` background (§4.3 "Word-level
+    /// highlights appear within each line").
+    fn word_row(
+        num: usize,
+        words: &[crate::word_diff::WordChange],
+        mark: crate::word_diff::ChangeType,
+        mark_colour: Color,
+    ) -> Line<'static> {
+        let mut spans = vec![Span::styled(
+            format!("{:>4} \u{2502} ", num + 1),
+            Style::default().fg(Color::DarkGray),
+        )];
+        for change in words {
+            let style = if change.change_type == mark {
+                Style::default().bg(mark_colour).fg(Color::Black)
+            } else {
+                Style::default()
+            };
+            spans.push(Span::styled(change.text.clone(), style));
+        }
+        Line::from(spans)
+    }
+
     fn draw_side_by_side(&self, f: &mut Frame) {
         let area = f.area();
         let vert = Layout::default()
@@ -327,30 +430,44 @@ impl TuiApp {
             .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
             .split(top);
 
+        let (left_lines, right_lines) = self.side_by_side_lines();
         let left_block = Block::default()
             .borders(Borders::ALL)
             .title(" Original ")
             .title_alignment(Alignment::Center);
-        let left = Paragraph::new(Self::panel_lines(
-            &self.original_content,
-            &self.semantic.original,
-        ))
-        .block(left_block)
-        .wrap(Wrap { trim: true });
+        let left = Paragraph::new(left_lines)
+            .block(left_block)
+            .wrap(Wrap { trim: true })
+            .scroll((self.scroll_offset, 0));
         f.render_widget(left, horiz[0]);
 
         let right_block = Block::default()
             .borders(Borders::ALL)
             .title(" Patched ")
             .title_alignment(Alignment::Center);
-        let right = Paragraph::new(Self::panel_lines(&self.new_content, &self.semantic.patched))
+        let right = Paragraph::new(right_lines)
             .block(right_block)
-            .wrap(Wrap { trim: true });
+            .wrap(Wrap { trim: true })
+            .scroll((self.scroll_offset, 0));
         f.render_widget(right, horiz[1]);
 
         let help = Paragraph::new(vec![
-            Line::from("Press 's' to toggle stacked view."),
-            Self::semantic_legend(),
+            Line::from(vec![
+                Span::styled(
+                    " [S] Stacked ",
+                    Style::default()
+                        .fg(Color::Magenta)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    " [\u{2191}/\u{2193}] Scroll (synced) ",
+                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            Line::from(Span::styled(
+                "Yellow rows mark added/removed entities; red/green word backgrounds mark changed tokens",
+                Style::default().fg(Color::Gray),
+            )),
         ])
         .block(Block::default().borders(Borders::ALL))
         .alignment(Alignment::Center);
@@ -446,6 +563,14 @@ impl TuiApp {
                     continue;
                 }
                 match key.code {
+                    KeyCode::Down if self.view_mode == ViewMode::SideBySide => {
+                        // docs/patch-ts-v1.11.0.md §4.3: one shared offset for
+                        // both panes keeps scrolling synchronised.
+                        self.scroll_offset = self.scroll_offset.saturating_add(1);
+                    }
+                    KeyCode::Up if self.view_mode == ViewMode::SideBySide => {
+                        self.scroll_offset = self.scroll_offset.saturating_sub(1);
+                    }
                     KeyCode::Char('s' | 'S') => {
                         self.view_mode = if self.view_mode == ViewMode::Stacked {
                             ViewMode::SideBySide
