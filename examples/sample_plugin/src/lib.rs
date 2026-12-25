@@ -25,7 +25,7 @@ wit_bindgen::generate!({
     "#,
 });
 
-use exports::patch_ts::plugin::repair::{DelimiterError, Guest, Span};
+use exports::patch_ts::plugin::repair::{DelimiterError, Guest};
 
 struct MyPlugin;
 
