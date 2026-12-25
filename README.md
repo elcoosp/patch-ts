@@ -5,7 +5,7 @@
 ![Version](https://img.shields.io/badge/version-1.19.0-blue) ![Rust](https://img.shields.io/badge/rust-2021%20edition-orange) ![License](https://img.shields.io/badge/license-MIT-green)
 
 **patch‑ts** is a blazing‑fast, multi‑language code patching tool powered by [tree‑sitter](https://tree-sitter.github.io/tree-sitter/).  
-It applies AI‑generated changes to 16+ programming languages, validates syntax, runs security audits, and tracks every operation cryptographically – all from a single binary.  
+It applies AI‑generated changes to 18+ languages (including TOML and JSON via tree‑sitter), validates syntax, runs security audits, and tracks every operation cryptographically – all from a single binary.  
 Designed for LLM agents, **patch‑ts** now supports **content‑based replacement** (no line number required), **SEARCH/REPLACE blocks**, **entity body patching**, **hunk‑fuzzy diff application**, **automatic search relaxation**, **AST‑node‑targeted MCP tools**, and **enhanced recall with strategy history**.
 
 ---
@@ -33,7 +33,7 @@ Designed for LLM agents, **patch‑ts** now supports **content‑based replaceme
 - 🌐 **Cross‑file impact** – Accurate call‑graph analysis via tree‑sitter queries.
 - 🔁 **Recall mode** – Token‑efficient retry context generation (entropy, minimal, session, token budget, strategy history).
 - 🛂 **MCP Gateway** – Policy‑based tool allow‑listing for agentic security.
-- ⚡ **High performance** – Parallel multi‑file processing with Rayon; incremental parsing support.
+- ⚡ **High performance** – Parallel multi‑file processing with Rayon; repair candidates re‑parse incrementally from their parent's tree (tree‑sitter `parse(src, old_tree)` + `InputEdit`), identical results with less parsing work.
 - 🔄 **Atomic writes** – Patches are applied atomically with optional `.bak` backups.
 
 ---
@@ -120,9 +120,11 @@ patch-ts gate --file src/main.rs --stages syntax,compile,lsp --json
 | Swift | `.swift` |
 | Scala | `.scala` |
 | Zig | `.zig` |
+| TOML | `.toml`, `.tml` |
+| JSON | `.json` |
 
 Language detection is automatic based on file extension.  
-Unsupported files (`.toml`, `.json`, etc.) fall back to full‑file string replacement.
+For TOML/JSON, `patch --symbol <dotted.path> --old .. --new ..` replaces the addressed value node structurally (tree‑sitter node selection, not text search); the patched document must still parse or the patch is refused.
 
 ---
 
@@ -268,6 +270,13 @@ patch-ts context --file src/main.rs --symbol handle_request
 - **Strategy history**: `patch‑ts recall` now suggests the strategy (e.g., "increase_fuzz", "use_symbol") with the highest historical success rate for the given error code.
 - Additional options: `--error-message`, `--entropy`, `--entropy-threshold`, `--pre-fetch`, `--minimal`, `--session`, `--max-tokens`.
 
+#### `patch` (v1.20 – TOML/JSON structural patching)
+```bash
+patch-ts patch --file Cargo.toml --symbol package.version --old "1.19.0" --new "2.0.0"
+patch-ts patch --file package.json --symbol dependencies.react --old "18.2.0" --new "19.0.0"
+```
+`--old` verifies the current value (string values compare unquoted); string replacements keep the node's quote style unless the caller passes a quoted literal. An unresolvable path lists every available path; a patch that would break the document is refused (`--force` bypasses).
+
 #### MCP tools (new in v1.18)
 Three new tools for AST‑node‑targeted edits:
 - **`replace_node`** – replace an AST node matching a tree‑sitter query
@@ -297,7 +306,7 @@ Example usage via MCP:
 `patch`, `balance`, `explain`, `impact`, `semdiff`, `entity_list`, `entity_replace`, `gate`, `recall`,  
 **`replace_node`**, **`delete_node`**, **`insert_before_node`**
 
-**Resources (13):** unchanged.
+**Resources (13):** `patch-ts://knowledge/{symbol}` now returns a symbol's definition, direct callers and callees from the knowledge graph.
 
 ---
 
@@ -317,7 +326,7 @@ Example usage via MCP:
 
 - ✅ **Persistent project index** for instant symbol queries (`patch-ts index` persists to `.patch-ts/index.json`, shipped v1.20.0).
 - ✅ **Predictive context engine** – `patch-ts context` for minimal, high‑value agent context (shipped v1.20.0).
-- **WASM productionisation** – npm package for browser‑based usage.
+- ✅ **Real WASM core** – `apply_patch_wasm` executes the actual patching engines via `patch_ts::api`; the core compiles for wasm32 (shipped v1.20.0). Remaining: npm packaging.
 - **LSP client improvements** – support for more language servers.
 - **More language‑specific entity body ranges** (currently Rust‑focused).
 - **Query‑based entity patching in CLI** (currently MCP‑only).
