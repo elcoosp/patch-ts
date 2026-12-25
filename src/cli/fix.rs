@@ -81,6 +81,11 @@ pub fn handle_fix(args: &FixArgs) -> anyhow::Result<()> {
             entity_body: false,
             preserve_comments: false,
             preserve_orphan_comments: false,
+            visual: crate::cli::types::VisualToggles {
+                theme: Some("dark".to_string()),
+                no_color: false,
+                no_word_diff: false,
+            },
         };
         super::patch::apply_patch_to_file(Path::new(target_file), &patch_args)?;
         println!("Fix applied to {target_file}");
