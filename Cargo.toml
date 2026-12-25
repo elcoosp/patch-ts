@@ -128,6 +128,14 @@ harness = false
 name = "crossfile_benchmark"
 harness = false
 
+[[bench]]
+name = "visual_benchmark"
+harness = false
+
+[[bench]]
+name = "adversarial_benchmark"
+harness = false
+
 [profile.dev]
 debug = 0
 strip = "debuginfo"
