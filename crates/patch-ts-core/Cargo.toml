@@ -1,11 +1,51 @@
 [package]
 name = "patch-ts-core"
 version = "1.17.0"
-edition = "2021"
-description = "core re‑export crate"
+edition = "2024"
+description = "AST, matching, delimiter repair, semantic diff, filesystem abstraction and plugin host for patch-ts (docs/patch-ts-v1.17.0.md §3.2)"
+license = "MIT"
+repository = "https://github.com/elcoosp/patch-ts"
 
 [dependencies]
-patch-ts = { path = "../.." }
+tree-sitter = "0.27"
+tree-sitter-rust = "0.24"
+tree-sitter-typescript = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-python = "0.25"
+tree-sitter-go = "0.25"
+tree-sitter-ruby = "0.23"
+tree-sitter-php = "0.25"
+tree-sitter-html = "0.23"
+tree-sitter-xml = "0.7"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-c-sharp = "0.23"
+tree-sitter-swift = "0.7"
+tree-sitter-scala = "0.26"
+tree-sitter-zig = "1.1"
+tree-sitter-json = "0.24.8"
+tree-sitter-toml-ng = "0.7.0"
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+miette = { version = "7.6", features = ["fancy"] }
+line-index = "0.1"
+strsim = "0.11"
+similar = "3.2"
+chrono = "0.4"
+
+# Host-only dependencies: the WASM plugin runtime cannot build for wasm32, so
+# it stays behind the same gate the root package used
+# (docs/patch-ts-v1.10.0.md §3.5, docs/patch-ts-v1.17.0.md §3.2).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wasmtime = "50.0"
+wit-bindgen = "0.63"
+patch-ts-plugin-interface = { path = "../plugin-interface" }
+
+[dev-dependencies]
+tempfile = "3.27"
 
 [lints]
 workspace = true
