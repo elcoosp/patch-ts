@@ -1,6 +1,8 @@
 ## v1.20.0 (Unreleased)
 
 ### Added
+- **Interactive TUI patch review** (docs/patch-ts-v1.2.0.md BRS UC-1): `patch --tui` applies the patch to a staging copy, previews the proposed diff in the ratatui review screen (edit/comment/side-by-side already supported) and writes the real file only after you accept; rejecting leaves everything untouched. Requires an interactive terminal — non-TTY runs fail with a clear error and no file is modified. `cargo run --example tui_patch_preview` shows the headless preview path.
+- **Semantic diff highlights in the TUI** (docs/patch-ts-v1.10.0.md §3.2): the diff panels highlight rows of entities that were added, removed or actually changed (signature or body); a pure formatting shift with identical entity text is never highlighted. `semdiff::compute_semantic_diff` now compares entity text instead of byte offsets, so formatting noise is ignored and same-offset body edits are reported (with a line-diff preview). `benches/tui_benchmark.rs` measures the render and highlight paths.
 - **Persistent project index**: `patch-ts index` now persists the knowledge graph to `.patch-ts/index.json` and reuses it on subsequent runs, so symbol/caller queries are instant.
   - Staleness detection via file fingerprints (size + mtime); changed sources invalidate the cache automatically.
   - `--rebuild` forces a fresh scan (previously parsed but never read).
