@@ -96,7 +96,7 @@ pub fn balance_file(
         anyhow::bail!("File has syntax errors but no delimiter errors were identified");
     }
 
-    let search_result = minimum_cost_repair(&repaired_content, &errors, language, max_cost);
+    let search_result = minimum_cost_repair(&repaired_content, &errors, language, max_cost, true);
 
     let Some((patched_content, actions, _cost)) = search_result else {
         return Ok(BalanceResult {
@@ -203,7 +203,7 @@ pub fn quick_balance(content: &str, language: &mut dyn Language) -> Option<Strin
         return Some(content.to_string());
     }
     let errors = language.find_delimiter_errors(&parse_result);
-    minimum_cost_repair(content, &errors, language, 3).map(|(s, _, _)| s)
+    minimum_cost_repair(content, &errors, language, 3, true).map(|(s, _, _)| s)
 }
 
 ///
