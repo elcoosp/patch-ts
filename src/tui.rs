@@ -6,13 +6,14 @@ use crossterm::{
 };
 use ratatui::{
     Frame, Terminal,
-    backend::{Backend, CrosstermBackend},
+    backend::{Backend, CrosstermBackend, TestBackend},
+    buffer::Buffer,
     layout::{Alignment, Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Paragraph, Wrap},
 };
-use std::io;
+use std::io::{self, IsTerminal};
 use std::panic;
 use tree_sitter::{Node, Parser};
 
@@ -135,9 +136,101 @@ pub enum ViewMode {
     SideBySide,
 }
 
+/// Line sets (0-based) that the diff panels highlight as semantic changes
+/// (docs/patch-ts-v1.10.0.md §3.2: "in the diff panel, highlights only
+/// semantic changes").
+#[derive(Debug, Default)]
+pub struct SemanticHighlights {
+    pub original: std::collections::HashSet<usize>,
+    pub patched: std::collections::HashSet<usize>,
+}
+
+/// Compute which lines of the original and patched panels carry semantic
+/// changes according to [`crate::semdiff::compute_semantic_diff`]: entities
+/// that were added, removed or whose text actually changed. A pure
+/// formatting shift (the entity text is identical) never highlights.
+///
+/// Unsupported languages or parse failures simply produce empty sets; the
+/// panels keep working without highlighting.
+#[must_use]
+pub fn semantic_highlight_lines(original: &str, patched: &str, lang: &str) -> SemanticHighlights {
+    let mut out = SemanticHighlights::default();
+    let changes = crate::semdiff::compute_semantic_diff(original, patched, lang);
+    for change in changes {
+        use crate::semdiff::ChangeType;
+        match change.change_type {
+            ChangeType::Added => {
+                mark_line_span(
+                    &mut out.patched,
+                    patched,
+                    change.entity.start_byte,
+                    change.entity.end_byte,
+                );
+            }
+            ChangeType::Removed => {
+                // For a removal the change carries the old entity itself; its
+                // byte range indexes into the original content.
+                mark_line_span(
+                    &mut out.original,
+                    original,
+                    change.entity.start_byte,
+                    change.entity.end_byte,
+                );
+            }
+            ChangeType::Modified | ChangeType::Moved => {
+                if let Some(old) = &change.old_entity {
+                    mark_line_span(&mut out.original, original, old.start_byte, old.end_byte);
+                }
+                mark_line_span(
+                    &mut out.patched,
+                    patched,
+                    change.entity.start_byte,
+                    change.entity.end_byte,
+                );
+            }
+        }
+    }
+    out
+}
+
+/// Record the 0-based line span covered by a byte range in `source`.
+fn mark_line_span(
+    set: &mut std::collections::HashSet<usize>,
+    source: &str,
+    start_byte: usize,
+    end_byte: usize,
+) {
+    let Some(before) = source.get(..start_byte) else {
+        return;
+    };
+    let start_line = before.bytes().filter(|&b| b == b'\n').count();
+    let mut end_line = start_line;
+    let Some(span) = source.get(start_byte..end_byte) else {
+        return;
+    };
+    for &b in span.as_bytes() {
+        if b == b'\n' {
+            end_line += 1;
+        }
+    }
+    // A trailing newline belongs to the entity's last line, not a new one.
+    if span.as_bytes().last() == Some(&b'\n') {
+        end_line = end_line.saturating_sub(1);
+    }
+    for line in start_line..=end_line {
+        set.insert(line);
+    }
+}
+
 pub struct TuiApp {
     pub original_content: String,
     pub new_content: String,
+    /// Language identifier ("rs", "ts", ...) used for the semantic
+    /// highlights; extension-style code as used by `semdiff`.
+    pub lang: String,
+    /// Lines highlighted as semantic changes in each panel
+    /// (docs/patch-ts-v1.10.0.md §3.2).
+    pub semantic: SemanticHighlights,
     pub view_mode: ViewMode,
     pub editing: bool,
     pub accepted: bool,
@@ -150,10 +243,13 @@ pub struct TuiApp {
 
 impl TuiApp {
     #[must_use]
-    pub fn new(original: String, patched: String) -> Self {
+    pub fn new(original: String, patched: String, lang: &str) -> Self {
+        let semantic = semantic_highlight_lines(&original, &patched, lang);
         Self {
             original_content: original,
             new_content: patched,
+            lang: lang.to_string(),
+            semantic,
             view_mode: ViewMode::Stacked,
             editing: false,
             accepted: false,
@@ -163,6 +259,56 @@ impl TuiApp {
             collecting_comment: false,
             current_comment: String::new(),
         }
+    }
+
+    /// Render one frame of the diff UI into an in-memory buffer, without a
+    /// terminal. This is the headless twin of [`TuiApp::run`] used by tests
+    /// and previews; it goes through the exact same widget render path.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame cannot be drawn into the buffer.
+    pub fn render_preview(&mut self, width: u16, height: u16) -> Result<Buffer> {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend)?;
+        terminal.draw(|f| self.ui(f))?;
+        Ok(terminal.backend().buffer().clone())
+    }
+
+    /// Build the styled lines for one diff panel: lines that carry a
+    /// semantic change are highlighted (docs/patch-ts-v1.10.0.md §3.2),
+    /// everything else stays plain.
+    fn panel_lines(
+        content: &str,
+        highlighted: &std::collections::HashSet<usize>,
+    ) -> Vec<Line<'static>> {
+        content
+            .lines()
+            .enumerate()
+            .map(|(idx, line)| {
+                let style = if highlighted.contains(&idx) {
+                    // Background highlight: yellow is reserved for semantic
+                    // change rows and is never used by the other UI chrome.
+                    Style::default()
+                        .bg(Color::Yellow)
+                        .fg(Color::Black)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+                Line::from(Span::styled(line.to_string(), style))
+            })
+            .collect()
+    }
+
+    /// The one-line legend explaining the semantic highlight, shown in the
+    /// help bar of both view modes. Deliberately not yellow: yellow is
+    /// reserved for semantic change rows in the panels.
+    fn semantic_legend() -> Line<'static> {
+        Line::from(Span::styled(
+            "Yellow rows mark semantic (entity-level) changes",
+            Style::default().fg(Color::Gray),
+        ))
     }
 
     fn draw_side_by_side(&self, f: &mut Frame) {
@@ -185,23 +331,29 @@ impl TuiApp {
             .borders(Borders::ALL)
             .title(" Original ")
             .title_alignment(Alignment::Center);
-        let left = Paragraph::new(self.original_content.as_str())
-            .block(left_block)
-            .wrap(Wrap { trim: true });
+        let left = Paragraph::new(Self::panel_lines(
+            &self.original_content,
+            &self.semantic.original,
+        ))
+        .block(left_block)
+        .wrap(Wrap { trim: true });
         f.render_widget(left, horiz[0]);
 
         let right_block = Block::default()
             .borders(Borders::ALL)
             .title(" Patched ")
             .title_alignment(Alignment::Center);
-        let right = Paragraph::new(self.new_content.as_str())
+        let right = Paragraph::new(Self::panel_lines(&self.new_content, &self.semantic.patched))
             .block(right_block)
             .wrap(Wrap { trim: true });
         f.render_widget(right, horiz[1]);
 
-        let help = Paragraph::new("Press 's' to toggle stacked view.")
-            .block(Block::default().borders(Borders::ALL))
-            .alignment(Alignment::Center);
+        let help = Paragraph::new(vec![
+            Line::from("Press 's' to toggle stacked view."),
+            Self::semantic_legend(),
+        ])
+        .block(Block::default().borders(Borders::ALL))
+        .alignment(Alignment::Center);
         f.render_widget(help, bottom);
     }
 }
@@ -210,9 +362,28 @@ impl TuiApp {
 /// # Errors
 ///
 /// Returns an error if the content cannot be generated from the input.
-pub fn show_diff(original: &str, patched: &str) -> Result<bool> {
-    let mut app = TuiApp::new(original.to_string(), patched.to_string());
+pub fn show_diff(original: &str, patched: &str, lang: &str) -> Result<bool> {
+    let mut app = TuiApp::new(original.to_string(), patched.to_string(), lang);
     app.run()
+}
+
+/// Interactive TTY review for a proposed patch (docs/patch-ts-v1.2.0.md BRS
+/// UC-1). Guarded so non-interactive callers get a clear error instead of raw
+/// terminal failures. `lang` is the extension-style language code ("rs",
+/// "ts", ...) used for the semantic diff highlights.
+///
+/// # Errors
+///
+/// Returns an error when stdout is not an interactive terminal or the review
+/// cannot run.
+pub fn interactive_review(original: &str, patched: &str, lang: &str) -> Result<bool> {
+    if !io::stdout().is_terminal() {
+        anyhow::bail!(
+            "--tui requires an interactive terminal; re-run patch-ts in a TTY \
+             or drop the --tui flag"
+        );
+    }
+    show_diff(original, patched, lang)
 }
 
 impl TuiApp {
@@ -335,9 +506,12 @@ impl TuiApp {
             .borders(Borders::ALL)
             .title(" Original ")
             .title_alignment(Alignment::Center);
-        let left = Paragraph::new(self.original_content.as_str())
-            .block(left_block)
-            .wrap(Wrap { trim: true });
+        let left = Paragraph::new(Self::panel_lines(
+            &self.original_content,
+            &self.semantic.original,
+        ))
+        .block(left_block)
+        .wrap(Wrap { trim: true });
         f.render_widget(left, horiz[0]);
 
         let right_title = if self.collecting_comment {
@@ -351,7 +525,7 @@ impl TuiApp {
             .borders(Borders::ALL)
             .title(right_title)
             .title_alignment(Alignment::Center);
-        let right = Paragraph::new(self.new_content.as_str())
+        let right = Paragraph::new(Self::panel_lines(&self.new_content, &self.semantic.patched))
             .block(right_block)
             .wrap(Wrap { trim: true });
         f.render_widget(right, horiz[1]);
@@ -386,7 +560,7 @@ impl TuiApp {
                     .add_modifier(Modifier::BOLD),
             ),
         ]);
-        let help = Paragraph::new(help_first)
+        let help = Paragraph::new(vec![help_first, Self::semantic_legend()])
             .block(Block::default().borders(Borders::ALL))
             .alignment(Alignment::Center);
         f.render_widget(help, bottom);
