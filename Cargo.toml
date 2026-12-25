@@ -66,6 +66,7 @@ similar = "3.2"
 unicode-segmentation = "1.13"
 once_cell = "1.21"
 patch-ts-plugin-interface = { path = "crates/plugin-interface" }
+patch-ts-core = { path = "crates/patch-ts-core" }
 tree-sitter-json = "0.24.8"
 tree-sitter-toml-ng = "0.7.0"
 
@@ -138,6 +139,10 @@ harness = false
 
 [[bench]]
 name = "lsp_benchmark"
+harness = false
+
+[[bench]]
+name = "core_benchmark"
 harness = false
 
 [profile.dev]
