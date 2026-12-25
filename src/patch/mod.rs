@@ -451,6 +451,90 @@ pub fn apply_symbol_body_patch(
     Ok(())
 }
 
+/// Replace the value addressed by a dotted path in a TOML or JSON file with
+/// tree-sitter node selection: `package.version`, `dependencies.react`,
+/// `server.port`. This is the structural replacement demanded by
+/// docs/patch-ts-v1.10.0.md §3.4 — not the plain-text `full_file_replace`
+/// fallback it stands in for.
+///
+/// When `expected_old` is given it must match the current value (compared
+/// against the raw node text, or the unquoted content for string values);
+/// a mismatch refuses the patch. For string values the replacement is quoted
+/// with the node's original quote character unless the caller already supplied
+/// a quoted literal. The patched document must still parse, or the patch is
+/// refused without writing (mirrors the CLI's syntax gate; `--force` bypasses).
+///
+/// # Errors
+///
+/// Returns an error for non-config file extensions, an unresolvable path
+/// (listing every available path), an old-value mismatch, or a patch that
+/// would produce invalid TOML/JSON.
+pub fn apply_config_value_patch(
+    file_path: &Path,
+    path: &str,
+    expected_old: Option<&str>,
+    new: &str,
+    options: &PatchOptions,
+) -> Result<()> {
+    let syntax = match file_path.extension().and_then(std::ffi::OsStr::to_str) {
+        Some("toml" | "tml") => crate::ast::ConfigSyntax::Toml,
+        Some("json") => crate::ast::ConfigSyntax::Json,
+        Some(other) => {
+            anyhow::bail!("--symbol path patching supports .toml/.json files, found .{other}")
+        }
+        None => anyhow::bail!("--symbol path patching requires a .toml or .json file"),
+    };
+    let mut language = crate::ast::detect_language(file_path)?;
+    let original = fs::read_to_string(file_path)?;
+    let parse_result = language.parse(&original);
+    let Some(m) = crate::ast::find_config_value(&parse_result, path, syntax) else {
+        let candidates = crate::ast::config_value_candidates(&parse_result, syntax);
+        anyhow::bail!(
+            "Path '{path}' not found in {}. Available paths: {}",
+            file_path.display(),
+            if candidates.is_empty() {
+                "(none)".to_string()
+            } else {
+                candidates.join(", ")
+            }
+        );
+    };
+    let node_text = &original[m.start_byte..m.end_byte];
+    if let Some(old) = expected_old {
+        let actual = if m.is_string {
+            crate::ast::unquote_config_string(node_text)
+        } else {
+            node_text
+        };
+        if actual != old && node_text != old {
+            anyhow::bail!("--symbol {path}: expected old value {old:?}, but found {actual:?}");
+        }
+    }
+    let replacement = if m.is_string
+        && !(new.len() >= 2
+            && (new.starts_with('"') && new.ends_with('"')
+                || new.starts_with('\'') && new.ends_with('\'')))
+    {
+        format!("{}{new}{}", m.quote, m.quote)
+    } else {
+        new.to_string()
+    };
+    let mut patched = original.clone();
+    patched.replace_range(m.start_byte..m.end_byte, &replacement);
+    if !options.run.force {
+        let check = language.parse(&patched);
+        if !language.is_valid(&check) {
+            anyhow::bail!("Config patch would produce invalid syntax; nothing written.");
+        }
+    }
+    if options.run.dry_run {
+        println!("{patched}");
+    } else {
+        fs::write(file_path, patched)?;
+    }
+    Ok(())
+}
+
 /// Replace all occurrences of `old_text` with `new_text` in the file.
 /// Used for file types that tree‑sitter cannot parse.
 ///
