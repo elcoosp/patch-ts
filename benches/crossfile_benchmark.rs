@@ -38,7 +38,17 @@ fn bench_cross_file_gate_stage(c: &mut Criterion) {
     let new = old.replace("fn_0_0", "fn_0_0_renamed");
     let stages = ["cross_file".to_string()];
     c.bench_function("crossfile_gate_stage", |b| {
-        b.iter(|| run_gate(&stages, Path::new(&lib), old.as_str(), new.as_str(), 1).unwrap());
+        b.iter(|| {
+            run_gate(
+                &stages,
+                Path::new(&lib),
+                old.as_str(),
+                new.as_str(),
+                1,
+                patch_ts::gate::ADVERSARIAL_DEFAULT_ITERATIONS,
+            )
+            .unwrap()
+        });
     });
 }
 
