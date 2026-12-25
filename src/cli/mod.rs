@@ -9,6 +9,7 @@ pub mod explain;
 pub mod fix;
 pub mod gate;
 pub mod generate_tests;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod git;
 pub mod heal;
 pub mod heredoc;
@@ -16,8 +17,11 @@ pub mod heritage;
 pub mod impact;
 pub mod index;
 pub mod key;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod patch;
 pub mod provenance;
 pub mod recall;
@@ -28,6 +32,7 @@ pub mod trace_verify;
 pub mod types;
 pub mod undo;
 pub mod verify;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod watch;
 
 use anyhow::Result;
@@ -69,6 +74,7 @@ pub fn run() -> Result<()> {
         Command::Balance(args) => balance::handle_balance(&args),
         Command::Explain(args) => explain::handle_explain(&args),
         Command::Fix(args) => fix::handle_fix(&args),
+        #[cfg(not(target_arch = "wasm32"))]
         Command::Git(git_args) => git::handle_git(&git_args),
         Command::SemDiff(args) => semdiff::handle_sem_diff(&args),
         Command::Provenance(args) => provenance::handle_provenance_query(&args),
@@ -81,6 +87,7 @@ pub fn run() -> Result<()> {
         Command::GenerateTests(args) => generate_tests::handle_generate_tests(&args),
         Command::Verify(args) => verify::handle_verify(&args),
         Command::TraceVerify(args) => trace_verify::handle_trace_verify(&args),
+        #[cfg(not(target_arch = "wasm32"))]
         Command::Watch(args) => watch::handle_watch(&args),
         Command::Impact(args) => impact::handle_impact(&args),
         Command::Entity(args) => entity::handle_entity(&args),
@@ -91,10 +98,26 @@ pub fn run() -> Result<()> {
         Command::Undo => undo::handle_undo(),
         Command::Redo => undo::handle_redo(),
         Command::History => undo::handle_history(),
+        #[cfg(not(target_arch = "wasm32"))]
         Command::Lsp => lsp::handle_lsp(),
+        #[cfg(not(target_arch = "wasm32"))]
         Command::Mcp => mcp::handle_mcp(),
+        #[cfg(not(target_arch = "wasm32"))]
         Command::McpHttp(args) => mcp::handle_mcp_http(&args),
+        #[cfg(not(target_arch = "wasm32"))]
         Command::McpGateway(args) => mcp::handle_mcp_gateway(&args),
+        #[cfg(target_arch = "wasm32")]
+        Command::Git(_)
+        | Command::Watch(_)
+        | Command::Lsp
+        | Command::Mcp
+        | Command::McpHttp(_)
+        | Command::McpGateway(_) => {
+            anyhow::bail!(
+                "this subcommand needs the native binary; WASM builds only carry \
+                 the core patching engine (docs/patch-ts-v1.10.0.md §3.5)"
+            )
+        }
         Command::AdaptThreshold => adapt::handle_adapt_threshold(),
         Command::AdaptStrategy => adapt::handle_adapt_strategy(),
     };
