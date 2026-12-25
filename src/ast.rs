@@ -1,5 +1,6 @@
 use line_index::{LineIndex, TextSize};
 use miette::NamedSource;
+use std::fmt::Write as _;
 use tree_sitter::{Node, Parser, StreamingIterator, Tree};
 
 use crate::diagnostics::SyntaxErrorDiagnostic;
@@ -93,6 +94,7 @@ impl DelimiterError {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct ParseResult {
     pub tree: Tree,
     pub source: String,
@@ -108,6 +110,32 @@ impl ParseResult {
     pub fn node_at_line(&self, line: usize) -> Option<Node<'_>> {
         let root = self.tree.root_node();
         find_node_at_line(root, line, &self.index)
+    }
+    /// Canonical structural fingerprint of the parse tree: node kinds and
+    /// byte ranges in depth-first order. An incremental re-parse must produce
+    /// exactly the same signature as a full re-parse of the same source; tests
+    /// pin that invariant (docs/patch-ts-v1.10.0.md §3.3).
+    #[must_use]
+    pub fn structural_signature(&self) -> String {
+        fn walk(node: Node<'_>, out: &mut String) {
+            let _ = write!(
+                out,
+                "({} {}..{}",
+                node.kind(),
+                node.start_byte(),
+                node.end_byte()
+            );
+            for i in 0..node.child_count() {
+                if let Some(child) = node.child(i) {
+                    out.push(' ');
+                    walk(child, out);
+                }
+            }
+            out.push(')');
+        }
+        let mut out = String::new();
+        walk(self.tree.root_node(), &mut out);
+        out
     }
 }
 
@@ -160,6 +188,15 @@ pub struct ExtractedComment {
 
 pub trait Language {
     fn parse(&mut self, source: &str) -> ParseResult;
+    /// Re-parse `source`, reusing unchanged subtrees from a previous parse of
+    /// `old` (tree-sitter incremental parsing, docs/patch-ts-v1.10.0.md §3.3).
+    /// The old tree is only a reuse hint: the returned result is always a full,
+    /// correct parse of `source`. The default implementation falls back to a
+    /// full parse, so languages without an incremental override stay correct.
+    fn parse_incremental(&mut self, source: &str, old: &ParseResult) -> ParseResult {
+        let _ = old;
+        self.parse(source)
+    }
     fn is_valid(&self, result: &ParseResult) -> bool;
     fn find_extra_delimiter(&self, result: &ParseResult) -> Option<Span>;
     fn explain_error(&self, result: &ParseResult, line: usize) -> Option<SyntaxErrorDiagnostic>;
@@ -483,8 +520,399 @@ fn collect_missing_delimiters(
     }
 }
 
+// ── Incremental parsing (docs/patch-ts-v1.10.0.md §3.3) ─────────────────────
+
+/// `(row, column)` (column in bytes) of `byte` inside `text`.
+fn byte_point(text: &str, byte: usize) -> tree_sitter::Point {
+    let limit = byte.min(text.len());
+    let mut row = 0;
+    let mut last_line_start = 0;
+    for (i, b) in text.as_bytes()[..limit].iter().enumerate() {
+        if *b == b'\n' {
+            row += 1;
+            last_line_start = i + 1;
+        }
+    }
+    tree_sitter::Point {
+        row,
+        column: limit - last_line_start,
+    }
+}
+
+/// Describe the single contiguous byte-range difference between `old` and
+/// `new` as a tree-sitter [`tree_sitter::InputEdit`]. Any two strings differ in
+/// at most one prefix/suffix-complement range, which is exactly the shape
+/// tree-sitter expects for an incremental re-parse hint.
+fn source_diff_edit(old: &str, new: &str) -> tree_sitter::InputEdit {
+    let old_b = old.as_bytes();
+    let new_b = new.as_bytes();
+    let max_prefix = old_b.len().min(new_b.len());
+    let mut prefix = 0;
+    while prefix < max_prefix && old_b[prefix] == new_b[prefix] {
+        prefix += 1;
+    }
+    while prefix > 0 && !old.is_char_boundary(prefix) {
+        prefix -= 1;
+    }
+    let max_suffix = (old_b.len() - prefix).min(new_b.len() - prefix);
+    let mut suffix = 0;
+    while suffix < max_suffix && old_b[old_b.len() - 1 - suffix] == new_b[new_b.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    while suffix > 0
+        && (!old.is_char_boundary(old.len() - suffix) || !new.is_char_boundary(new.len() - suffix))
+    {
+        suffix -= 1;
+    }
+    let start_byte = prefix;
+    let old_end_byte = old.len() - suffix;
+    let new_end_byte = new.len() - suffix;
+    tree_sitter::InputEdit {
+        start_byte,
+        old_end_byte,
+        new_end_byte,
+        start_position: byte_point(old, start_byte),
+        old_end_position: byte_point(old, old_end_byte),
+        new_end_position: byte_point(new, new_end_byte),
+    }
+}
+
+/// Re-parse `source` reusing `old`'s tree: apply the source diff as an
+/// `InputEdit` to a clone of the previous tree and let the parser reuse every
+/// subtree outside the edited region. Correctness never depends on the hint —
+/// tree-sitter revalidates the result against `source`.
+fn incremental_reparse(parser: &mut Parser, source: &str, old: &ParseResult) -> ParseResult {
+    if old.source == source {
+        return ParseResult {
+            tree: old.tree.clone(),
+            source: source.to_string(),
+            index: LineIndex::new(source),
+        };
+    }
+    let edit = source_diff_edit(&old.source, source);
+    let mut reused = old.tree.clone();
+    reused.edit(&edit);
+    let tree = parser.parse(source, Some(&reused)).unwrap();
+    ParseResult {
+        tree,
+        source: source.to_string(),
+        index: LineIndex::new(source),
+    }
+}
+
+// ── Config-file (TOML/JSON) dotted-path resolution (§3.4) ───────────────────
+
+/// Which config grammar a dotted path is resolved against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigSyntax {
+    /// `key.sub = value` tables and pairs (TOML).
+    Toml,
+    /// Nested JSON objects keyed by `"quoted"` names.
+    Json,
+}
+
+/// A dotted-path resolution result: the byte range of the value node plus
+/// whether it is a quoted string (and with which quote character).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConfigValueMatch {
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub is_string: bool,
+    pub quote: char,
+}
+
+const TOML_VALUE_KINDS: [&str; 10] = [
+    "string",
+    "integer",
+    "float",
+    "boolean",
+    "array",
+    "inline_table",
+    "local_date",
+    "local_date_time",
+    "local_time",
+    "offset_date_time",
+];
+
+/// Strip one matching pair of surrounding quotes from a key or string token.
+#[must_use]
+pub fn unquote_config_string(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2
+        && (bytes[0] == b'"' || bytes[0] == b'\'')
+        && bytes[bytes.len() - 1] == bytes[0]
+    {
+        &text[1..text.len() - 1]
+    } else {
+        text
+    }
+}
+
+fn segments_equal(segments: &[&str], path: &[String]) -> bool {
+    segments.len() == path.len() && segments.iter().zip(path.iter()).all(|(a, b)| a == b)
+}
+
+fn segments_start_with(segments: &[&str], path: &[String]) -> bool {
+    segments.len() > path.len()
+        && segments[..path.len()]
+            .iter()
+            .zip(path.iter())
+            .all(|(a, b)| a == b)
+}
+
+fn config_match_from_value(node: Node<'_>, result: &ParseResult) -> Option<ConfigValueMatch> {
+    let node_text = node.utf8_text(result.text().as_bytes()).ok()?;
+    let is_string = node.kind() == "string";
+    let quote = node_text
+        .chars()
+        .next()
+        .filter(|c| *c == '"' || *c == '\'')
+        .unwrap_or('"');
+    Some(ConfigValueMatch {
+        start_byte: node.start_byte(),
+        end_byte: node.end_byte(),
+        is_string,
+        quote,
+    })
+}
+
+fn toml_key_segments(node: Node<'_>, source: &str) -> Vec<String> {
+    let text = node.utf8_text(source.as_bytes()).unwrap_or("");
+    match node.kind() {
+        "bare_key" => vec![text.to_string()],
+        "quoted_key" => vec![unquote_config_string(text).to_string()],
+        "dotted_key" => {
+            let mut out = Vec::new();
+            let mut child = node.child(0);
+            while let Some(c) = child {
+                if matches!(c.kind(), "bare_key" | "quoted_key") {
+                    let segment = c.utf8_text(source.as_bytes()).unwrap_or("");
+                    out.push(unquote_config_string(segment).to_string());
+                }
+                child = c.next_sibling();
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn toml_pair(
+    node: Node<'_>,
+    result: &ParseResult,
+    prefix: &[String],
+    segments: &[&str],
+    candidates: &mut Vec<String>,
+) -> Option<ConfigValueMatch> {
+    let source = result.text();
+    let mut keys: Vec<String> = prefix.to_vec();
+    let mut value_node: Option<Node<'_>> = None;
+    let mut child = node.child(0);
+    while let Some(c) = child {
+        let kind = c.kind();
+        if matches!(kind, "bare_key" | "quoted_key" | "dotted_key") {
+            keys.extend(toml_key_segments(c, source));
+        } else if TOML_VALUE_KINDS.contains(&kind) && value_node.is_none() {
+            value_node = Some(c);
+        }
+        child = c.next_sibling();
+    }
+    candidates.push(keys.join("."));
+    let value = value_node?;
+    if segments_equal(segments, &keys) {
+        return config_match_from_value(value, result);
+    }
+    if value.kind() == "inline_table"
+        && (segments.is_empty() || segments_start_with(segments, &keys))
+    {
+        // Match mode: descend with the remaining segments. Candidate mode
+        // (`segments` empty): descend with the full path so nested candidates
+        // keep their prefix.
+        let (next_prefix, rest) = if segments.is_empty() {
+            (keys.as_slice(), &[][..])
+        } else {
+            (&[][..], &segments[keys.len()..])
+        };
+        return toml_walk(value, result, next_prefix, rest, candidates);
+    }
+    None
+}
+
+fn toml_walk(
+    node: Node<'_>,
+    result: &ParseResult,
+    prefix: &[String],
+    segments: &[&str],
+    candidates: &mut Vec<String>,
+) -> Option<ConfigValueMatch> {
+    match node.kind() {
+        "document" | "table" | "table_array_element" | "inline_table" => {
+            let is_table = node.kind() == "table" || node.kind() == "table_array_element";
+            let mut header: Vec<String> = prefix.to_vec();
+            let mut found = None;
+            let mut child = node.child(0);
+            while let Some(c) = child {
+                match c.kind() {
+                    "pair" => {
+                        if let Some(m) = toml_pair(c, result, &header, segments, candidates) {
+                            found = Some(m);
+                        }
+                    }
+                    // A table header starts a fresh absolute path; recurse so
+                    // its pairs are visited (document children of a document).
+                    "table" | "table_array_element" => {
+                        if let Some(m) = toml_walk(c, result, &[], segments, candidates) {
+                            found = Some(m);
+                        }
+                    }
+                    kind if is_table
+                        && matches!(kind, "bare_key" | "quoted_key" | "dotted_key") =>
+                    {
+                        header.extend(toml_key_segments(c, result.text()));
+                    }
+                    _ => {}
+                }
+                child = c.next_sibling();
+            }
+            found
+        }
+        _ => None,
+    }
+}
+
+fn json_pair(
+    node: Node<'_>,
+    result: &ParseResult,
+    prefix: &[String],
+    segments: &[&str],
+    candidates: &mut Vec<String>,
+) -> Option<ConfigValueMatch> {
+    let source = result.text();
+    let key_node = node.named_child(0)?;
+    if key_node.kind() != "string" {
+        return None;
+    }
+    let key_text = key_node.utf8_text(source.as_bytes()).ok()?;
+    let mut full: Vec<String> = prefix.to_vec();
+    full.push(unquote_config_string(key_text).to_string());
+    candidates.push(full.join("."));
+    let value = node.named_child(1);
+    if segments_equal(segments, &full) {
+        return value.and_then(|v| config_match_from_value(v, result));
+    }
+    if let Some(v) = value
+        && v.kind() == "object"
+        && (segments.is_empty() || segments_start_with(segments, &full))
+    {
+        // Match mode: descend with the remaining segments. Candidate mode
+        // (`segments` empty): descend with the full path so nested candidates
+        // keep their prefix.
+        let (next_prefix, rest) = if segments.is_empty() {
+            (full.as_slice(), &[][..])
+        } else {
+            (&[][..], &segments[full.len()..])
+        };
+        return json_walk(v, result, next_prefix, rest, candidates);
+    }
+    None
+}
+
+fn json_walk(
+    node: Node<'_>,
+    result: &ParseResult,
+    prefix: &[String],
+    segments: &[&str],
+    candidates: &mut Vec<String>,
+) -> Option<ConfigValueMatch> {
+    match node.kind() {
+        "document" | "object" => {
+            let mut found = None;
+            let mut child = node.child(0);
+            while let Some(c) = child {
+                match c.kind() {
+                    "pair" => {
+                        if let Some(m) = json_pair(c, result, prefix, segments, candidates) {
+                            found = Some(m);
+                        }
+                    }
+                    // Nested objects hang directly off the document/parent;
+                    // recurse so their pairs are visited.
+                    "object" => {
+                        if let Some(m) = json_walk(c, result, prefix, segments, candidates) {
+                            found = Some(m);
+                        }
+                    }
+                    _ => {}
+                }
+                child = c.next_sibling();
+            }
+            found
+        }
+        _ => None,
+    }
+}
+
+/// Resolve a dotted path (`package.version`, `dependencies.react`) to the
+/// value node it addresses in a parsed TOML or JSON document. Table headers
+/// (`[package]`), dotted keys (`a.b = …`) and inline tables/object nesting all
+/// contribute path segments.
+///
+/// Passing an empty `path` yields `None` but still fills `candidates` with
+/// every value path in the document — that traversal drives the
+/// not-found error messages.
+#[must_use]
+pub fn find_config_value(
+    result: &ParseResult,
+    path: &str,
+    syntax: ConfigSyntax,
+) -> Option<ConfigValueMatch> {
+    let segments: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
+    if segments.is_empty() {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    match syntax {
+        ConfigSyntax::Toml => toml_walk(
+            result.tree.root_node(),
+            result,
+            &[],
+            &segments,
+            &mut candidates,
+        ),
+        ConfigSyntax::Json => json_walk(
+            result.tree.root_node(),
+            result,
+            &[],
+            &segments,
+            &mut candidates,
+        ),
+    }
+}
+
+/// Every dotted value path present in a parsed config document, in document
+/// order. Used to suggest alternatives when a path does not resolve.
+#[must_use]
+pub fn config_value_candidates(result: &ParseResult, syntax: ConfigSyntax) -> Vec<String> {
+    let mut candidates = Vec::new();
+    match syntax {
+        ConfigSyntax::Toml => {
+            let _ = toml_walk(result.tree.root_node(), result, &[], &[], &mut candidates);
+        }
+        ConfigSyntax::Json => {
+            let _ = json_walk(result.tree.root_node(), result, &[], &[], &mut candidates);
+        }
+    }
+    candidates
+}
+
 macro_rules! impl_language {
     ($name:ident, $lang:expr) => {
+        impl_language!($name, $lang, symbol_resolver: {
+            |_result: &ParseResult, _name: &str| -> Option<(usize, usize)> { None }
+        });
+    };
+    ($name:ident, $lang:expr, symbol_resolver: $resolver:expr) => {
         pub struct $name {
             parser: Parser,
         }
@@ -513,6 +941,9 @@ macro_rules! impl_language {
                     index,
                 }
             }
+            fn parse_incremental(&mut self, source: &str, old: &ParseResult) -> ParseResult {
+                incremental_reparse(&mut self.parser, source, old)
+            }
             fn is_valid(&self, result: &ParseResult) -> bool {
                 !has_error_node(result.tree.root_node())
             }
@@ -527,7 +958,7 @@ macro_rules! impl_language {
                 let node = result.node_at_line(line)?;
                 if node.is_error() || node.has_error() {
                     let text = node.utf8_text(result.text().as_bytes()).unwrap_or("");
-                    let details = format!("Syntax error near '{}'", text);
+                    let details = format!("Syntax error near '{text}'");
                     let span = Span::from_node(node, &result.index);
                     return Some(SyntaxErrorDiagnostic {
                         src: NamedSource::new("input", result.text().to_string()),
@@ -551,10 +982,10 @@ macro_rules! impl_language {
             }
             fn find_symbol_node(
                 &self,
-                _result: &ParseResult,
-                _name: &str,
+                result: &ParseResult,
+                name: &str,
             ) -> Option<(usize, usize)> {
-                None
+                ($resolver)(result, name)
             }
         }
     };
@@ -651,6 +1082,9 @@ impl Language for RustLanguage {
             source: source.to_string(),
             index,
         }
+    }
+    fn parse_incremental(&mut self, source: &str, old: &ParseResult) -> ParseResult {
+        incremental_reparse(&mut self.parser, source, old)
     }
     fn is_valid(&self, result: &ParseResult) -> bool {
         !has_error_node(result.tree.root_node())
@@ -814,6 +1248,18 @@ impl_language!(CSharpLanguage, tree_sitter_c_sharp::LANGUAGE);
 impl_language!(SwiftLanguage, tree_sitter_swift::LANGUAGE);
 impl_language!(ScalaLanguage, tree_sitter_scala::LANGUAGE);
 impl_language!(ZigLanguage, tree_sitter_zig::LANGUAGE);
+impl_language!(TomlLanguage, tree_sitter_toml_ng::LANGUAGE, symbol_resolver: {
+    |result: &ParseResult, name: &str| -> Option<(usize, usize)> {
+        find_config_value(result, name, ConfigSyntax::Toml)
+            .map(|m| (m.start_byte, m.end_byte))
+    }
+});
+impl_language!(JsonLanguage, tree_sitter_json::LANGUAGE, symbol_resolver: {
+    |result: &ParseResult, name: &str| -> Option<(usize, usize)> {
+        find_config_value(result, name, ConfigSyntax::Json)
+            .map(|m| (m.start_byte, m.end_byte))
+    }
+});
 
 ///
 /// # Errors
@@ -837,6 +1283,8 @@ pub fn detect_language(file_path: &std::path::Path) -> anyhow::Result<Box<dyn La
         Some("swift") => Ok(Box::new(SwiftLanguage::new())),
         Some("scala") => Ok(Box::new(ScalaLanguage::new())),
         Some("zig") => Ok(Box::new(ZigLanguage::new())),
+        Some("toml" | "tml") => Ok(Box::new(TomlLanguage::new())),
+        Some("json") => Ok(Box::new(JsonLanguage::new())),
         _ => anyhow::bail!("Unsupported file extension."),
     }
 }
