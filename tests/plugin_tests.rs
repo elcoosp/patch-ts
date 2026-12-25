@@ -12,19 +12,33 @@ fn test_plugin_host_loads_and_calls() {
 
     let errors = vec![DelimiterError::Extra {
         span: Span {
-            start_byte: 6,
-            end_byte: 7,
+            start_byte: 12,
+            end_byte: 13,
             start_line: 1,
-            start_column: 7,
+            start_column: 13,
             end_line: 1,
-            end_column: 8,
+            end_column: 14,
         },
         delimiter: '}',
     }];
-    let source = "fn foo() {} }";
+    // plan-v1 Chunk 3 / Task 3.1 Step 4: the host must *execute* the plugin's
+    // `repair` export. The sample plugin deletes every byte range reported as
+    // an extra delimiter, so the stray `}` at bytes 12..13 is removed (the
+    // separating space at byte 11 stays).
+    let source = "fn foo() {} }\n";
 
     let repaired = host.repair(&errors, source).unwrap();
-    assert_eq!(repaired, "fn foo() {} }");
+    assert_eq!(repaired, "fn foo() {} \n");
+}
+
+#[test]
+fn test_plugin_host_without_errors_is_identity() {
+    let plugin_path = Path::new("tests/fixtures/sample_plugin.wasm");
+    let host = PluginHost::load(plugin_path).unwrap();
+
+    let source = "fn main() { println!(\"hi\"); }\n";
+    let repaired = host.repair(&[], source).unwrap();
+    assert_eq!(repaired, source);
 }
 
 #[test]
