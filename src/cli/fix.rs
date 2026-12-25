@@ -57,6 +57,7 @@ pub fn handle_fix(args: &FixArgs) -> anyhow::Result<()> {
             no_auto_repair: false,
             marker: None,
             serial: false,
+            tui: false,
             plugin: None,
             allow_all_paths: false,
             symbol: None,
