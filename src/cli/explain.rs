@@ -37,5 +37,51 @@ pub fn handle_explain(args: &ExplainArgs) -> Result<()> {
     } else if args.json {
         println!("{}", serde_json::to_string(&JsonDiagnostic::success())?);
     }
+    if !args.json {
+        // docs/patch-ts-v1.11.0.md §4.1: the excerpt around the error line is
+        // syntax-highlighted (`--theme`), with `--no-color`/`NO_COLOR`
+        // falling back to plain text.
+        print_highlighted_excerpt(file_path, args);
+    }
     Ok(())
+}
+
+/// Print the source excerpt around `args.line` with the error line marked.
+fn print_highlighted_excerpt(file_path: &std::path::Path, args: &ExplainArgs) {
+    let Ok(content) = std::fs::read_to_string(file_path) else {
+        return;
+    };
+    let lines: Vec<&str> = content.lines().collect();
+    if lines.is_empty() {
+        return;
+    }
+    let colour = crate::diff_view::colour_requested(args.no_color);
+    let theme = args
+        .theme
+        .as_deref()
+        .unwrap_or_else(|| crate::highlight::default_theme());
+    let extension = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("txt");
+    let start = args.line.saturating_sub(2).max(1);
+    let end = (args.line.saturating_add(2)).min(lines.len());
+    println!("Excerpt around line {}:", args.line);
+    for (idx, line_text) in lines
+        .iter()
+        .enumerate()
+        .skip(start - 1)
+        .take(end - start + 1)
+    {
+        let line_no = idx + 1;
+        let marker = if line_no == args.line { "->" } else { "  " };
+        let body = if colour {
+            crate::highlight::highlight(line_text, extension, theme)
+                .trim_end_matches('\n')
+                .to_string()
+        } else {
+            (*line_text).to_string()
+        };
+        println!("{marker} {line_no:>4} | {body}");
+    }
 }
