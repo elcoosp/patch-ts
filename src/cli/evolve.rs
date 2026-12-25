@@ -48,6 +48,7 @@ pub fn handle_evolve(args: &EvolveArgs) -> Result<()> {
             no_auto_repair: false,
             marker: None,
             serial: false,
+            tui: false,
             plugin: None,
             allow_all_paths: false,
             symbol: None,
