@@ -11,6 +11,12 @@
   - Callers of the entity resolved from the persistent project index (self-edges filtered).
   - Surrounding lines ranked by character entropy weighted by proximity to the anchor.
   - `--max-tokens` enforces a token budget with the same chars/4 heuristic as `recall`; `--json` for machine consumption.
+- **WASM plugin execution**: `PluginHost::repair` now actually executes the plugin instead of returning the input unchanged (plan-v1 Chunk 3).
+  - `crates/plugin-interface` (new workspace member) holds the plugin contract in WIT (`wit/repair.wit`) plus host-side wasmtime component bindings, a sandboxed `WasiCtx` store (`PluginState`: no args/env/preopens, closed stdin, null stdio, denied sockets) and the plugin linker serving the preview2 imports that Rust guests bring along.
+  - `src/plugin.rs` instantiates the component and calls the `patch-ts:plugin/repair` export with the delimiter errors found in the source; a trap or invalid component is reported, never silently ignored.
+  - `tests/fixtures/sample_plugin.wasm` is a real component again: rebuilt from `examples/sample_plugin` (bumped to `wit-bindgen` 0.63, `wasm32-wasip2`, which auto-componentizes); the sample crate is now buildable standalone (`[workspace]` table added).
+  - `tests/plugin_tests.rs` pins real execution: the reported extra delimiter is actually removed (the old test asserted the pass-through), plus a no-errors identity case; `benches/plugin_benchmark.rs` measures component load and repair-call latency; `cargo run --example plugin_host` demonstrates the host path.
+  - `docs/plugin-guide.md` extended with authoring, building (`wasm32-wasip2`), running (`balance --plugin`) and testing instructions.
 
 ## v1.19.0 (2026-04-27)
 
