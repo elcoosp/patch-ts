@@ -18,6 +18,7 @@ pub mod crossfile;
 pub mod curiosity;
 pub mod dashboard;
 pub mod diagnostics;
+pub mod diff_view;
 pub mod evolve;
 pub mod extract;
 pub mod file;
