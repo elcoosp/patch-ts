@@ -26,11 +26,19 @@ pub fn handle_impact(args: &ImpactArgs) -> Result<()> {
     } else if edges.is_empty() {
         println!("No callers found for '{}'", args.symbol);
     } else {
+        // docs/patch-ts-v1.11.0.md §4.1: caller paths are highlighted;
+        // `--no-color`/`NO_COLOR`/`CLICOLOR=0` fall back to plain text.
+        let colour = crate::diff_view::colour_requested(args.no_color);
         for edge in edges {
-            println!(
+            let location = format!(
                 "{}:{}:{}",
                 edge.caller_file, edge.caller_line, edge.caller_column
             );
+            if colour {
+                println!("\u{1b}[36m{location}\u{1b}[0m");
+            } else {
+                println!("{location}");
+            }
         }
     }
     Ok(())
