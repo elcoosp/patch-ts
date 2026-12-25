@@ -260,6 +260,12 @@ patch-ts gate --file <FILE> --stages adversarial [--adversarial-iterations <N>]
 ```
 Stress‑tests the patched content before it reaches the test suite: the content must parse cleanly, and deterministic syntax‑fuzz corruptions (extra delimiter, deleted delimiter, unterminated string) must all be caught by the tree‑sitter validator. Default 5 iterations (`--adversarial-iterations 2`).
 
+#### `gate --stages lsp` + Shadow Editor (v1.16)
+```bash
+patch-ts gate --file <FILE> --stages lsp [--lsp-command <CMD>] [--lsp-args <ARGS>]
+```
+Spawns the real language server for the file's language (`rust‑analyzer`, `typescript‑language-server`, `pyright‑langserver`, `gopls` — `--lsp-command`/`--lsp‑args` override), collects its diagnostics via LSP pull/publish and reports them as a `StageResult`. With `--old`/`--new` the stage runs the **Shadow Editor** (§3.2): it fails only when the patched content introduces errors the baseline did not have, so "fix one thing, break another" patches are caught. Missing servers degrade to a passing `skipped` result; see `docs/lsp-gate.md`. The same shadow check guards `patch --validate-first`.
+
 ### Other commands
 
 (`balance`, `heal`, `explain`, `fix`, `git`, `semdiff`, `provenance`, `gate`, `score`, `index`, `context`, `evolve`, `review`, `attest`, `verify`, `impact`, `entity`, `key`, `recall`, `watch`, `mcp`, `mcp‑http`, `mcp‑gateway`) – updated with new flags and capabilities as described in the original README, plus:
