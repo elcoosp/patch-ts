@@ -434,7 +434,7 @@ pub struct ContextArgs {
 // nested groups would obscure the help output and the 1:1 flag mapping, so the
 // `struct_excessive_bools` lint is consciously exempted for this clap mirror.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Clone)]
 pub struct PatchArgs {
     #[arg(short, long, required_unless_present = "files")]
     pub file: Option<String>,
@@ -478,6 +478,11 @@ pub struct PatchArgs {
     pub marker: Option<String>,
     #[arg(long)]
     pub serial: bool,
+    /// Preview the proposed diff in the interactive TUI before anything is
+    /// written (docs/patch-ts-v1.2.0.md BRS UC-1). The file is only modified
+    /// after the patch is accepted in the TUI.
+    #[arg(long)]
+    pub tui: bool,
     #[arg(long)]
     pub plugin: Option<String>,
     #[arg(long)]
