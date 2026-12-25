@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tree_sitter::Parser;
 
 #[derive(Debug, Clone, Serialize)]
@@ -151,8 +151,44 @@ pub fn diff_entities(old: &[Entity], new: &[Entity]) -> Vec<EntityChange> {
     changes
 }
 
+/// Slice the full node text of an entity from its source.
+fn entity_text<'a>(source: &'a str, entity: &Entity) -> &'a str {
+    source.get(entity.start_byte..entity.end_byte).unwrap_or("")
+}
+
+/// Extract the changed lines of one entity body as a compact diff preview.
+#[must_use]
+fn body_diff_summary(old_text: &str, new_text: &str) -> String {
+    use similar::TextDiff;
+    use std::fmt::Write as _;
+    let diff = TextDiff::from_lines(old_text, new_text);
+    let mut summary = String::new();
+    for change in diff.iter_all_changes() {
+        match change.tag() {
+            similar::ChangeTag::Delete => {
+                let _ = write!(summary, "- {change}");
+            }
+            similar::ChangeTag::Insert => {
+                let _ = write!(summary, "+ {change}");
+            }
+            similar::ChangeTag::Equal => {}
+        }
+        if summary.chars().count() > 200 {
+            break;
+        }
+    }
+    summary.chars().take(240).collect()
+}
+
 /// Compute a semantic diff between two versions of a file (or two strings).
-/// Returns a list of `EntityChange` with body comparison.
+/// Returns a list of `EntityChange` covering entities that were added,
+/// removed or whose text actually changed.
+///
+/// A pure byte-offset shift with identical entity text is formatting noise
+/// and is not reported, and an entity whose signature and offset are
+/// unchanged but whose body changed *is* reported
+/// (docs/patch-ts-v1.10.0.md §2: "Show only AST‑meaningful changes; ignore
+/// formatting noise").
 #[must_use]
 pub fn compute_semantic_diff(
     old_content: &str,
@@ -161,17 +197,46 @@ pub fn compute_semantic_diff(
 ) -> Vec<EntityChange> {
     let old_entities = extract_entities(old_content, lang).unwrap_or_default();
     let new_entities = extract_entities(new_content, lang).unwrap_or_default();
-    let mut changes = diff_entities(&old_entities, &new_entities);
-    // For Modified/Moved, we can add a simple body diff placeholder.
-    for change in &mut changes {
-        if let ChangeType::Modified = change.change_type {
-            // Provide a diff of the signatures (or a simple string diff)
-            if let Some(old_entity) = &change.old_entity {
-                let old_sig = &old_entity.signature;
-                let new_sig = &change.entity.signature;
-                if old_sig != new_sig {
-                    change.diff = Some(format!("- {old_sig}\n+ {new_sig}"));
+    let old_map: HashMap<&str, &Entity> =
+        old_entities.iter().map(|e| (e.name.as_str(), e)).collect();
+
+    let mut changes = Vec::new();
+    let mut modified_seen: HashSet<String> = HashSet::new();
+    // Added / Removed come straight from the name diff; Modified only when
+    // the entity text really changed (not a formatting shift).
+    for change in diff_entities(&old_entities, &new_entities) {
+        match change.change_type {
+            ChangeType::Modified => {
+                if let Some(old_entity) = &change.old_entity {
+                    let old_text = entity_text(old_content, old_entity);
+                    let new_text = entity_text(new_content, &change.entity);
+                    if old_text != new_text {
+                        modified_seen.insert(change.entity.name.clone());
+                        changes.push(EntityChange {
+                            diff: Some(body_diff_summary(old_text, new_text)),
+                            ..change
+                        });
+                    }
                 }
+            }
+            _ => changes.push(change),
+        }
+    }
+    // Same name, same signature, same offset, different body: the raw
+    // entity diff misses this, so compare the texts directly.
+    for new_entity in &new_entities {
+        if let Some(old_entity) = old_map.get(new_entity.name.as_str())
+            && !modified_seen.contains(new_entity.name.as_str())
+        {
+            let old_text = entity_text(old_content, old_entity);
+            let new_text = entity_text(new_content, new_entity);
+            if old_text != new_text {
+                changes.push(EntityChange {
+                    change_type: ChangeType::Modified,
+                    entity: (*new_entity).clone(),
+                    old_entity: Some((*old_entity).clone()),
+                    diff: Some(body_diff_summary(old_text, new_text)),
+                });
             }
         }
     }
@@ -220,5 +285,39 @@ mod tests {
                 .iter()
                 .any(|c| matches!(c.change_type, ChangeType::Removed))
         );
+    }
+
+    #[test]
+    fn test_formatting_noise_is_not_semantic() {
+        // docs/patch-ts-v1.10.0.md §2: "Show only AST‑meaningful changes;
+        // ignore formatting noise." A blank line inserted above an entity
+        // shifts its byte offset without changing anything meaningful.
+        let original = "fn keep() {}\nfn alpha() {}\n";
+        let shifted = "fn keep() {}\n\nfn alpha() {}\n";
+        assert!(compute_semantic_diff(original, shifted, "rs").is_empty());
+    }
+
+    #[test]
+    fn test_body_change_is_semantic() {
+        // Same signature, same offset, different body: the raw entity diff
+        // misses it, but it is a real semantic change.
+        let original = "fn alpha() {\n    let x = 1;\n}\n";
+        let patched = "fn alpha() {\n    let x = 2;\n}\n";
+        let changes = compute_semantic_diff(original, patched, "rs");
+        assert_eq!(changes.len(), 1, "body edit must be reported");
+        assert!(matches!(changes[0].change_type, ChangeType::Modified));
+        assert!(
+            changes[0].diff.is_some(),
+            "body change carries a diff preview"
+        );
+    }
+
+    #[test]
+    fn test_signature_change_is_semantic() {
+        let original = "fn alpha(x: u32) {}\n";
+        let patched = "fn alpha(x: u64) {}\n";
+        let changes = compute_semantic_diff(original, patched, "rs");
+        assert_eq!(changes.len(), 1);
+        assert!(matches!(changes[0].change_type, ChangeType::Modified));
     }
 }
