@@ -1,6 +1,7 @@
 use assert_cmd::Command;
 use patch_ts::tui::{TuiApp, highlight};
 use ratatui::style::Color;
+use std::fmt::Write as _;
 use std::fs;
 use tempfile::tempdir;
 
@@ -216,4 +217,88 @@ fn test_tui_highlights_body_change() {
         !has_yellow(5, 1, 40),
         "unchanged beta must not be highlighted"
     );
+}
+
+/// docs/patch-ts-v1.11.0.md §4.3: side-by-side panes carry line numbers and
+/// show both files' content aligned row by row.
+#[test]
+fn test_tui_side_by_side_shows_line_numbers() {
+    use patch_ts::tui::ViewMode;
+    let mut app = TuiApp::new(
+        "fn keep() {}\nfn alpha() {}\n".to_string(),
+        "fn keep() {}\nfn beta() {}\n".to_string(),
+        "rs",
+    );
+    app.view_mode = ViewMode::SideBySide;
+    let buffer = app.render_preview(100, 12).unwrap();
+    let text: String = (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("1 │"), "line numbers expected: {text}");
+    assert!(text.contains("2 │"), "line numbers expected: {text}");
+    assert!(text.contains("alpha"), "original content expected: {text}");
+    assert!(text.contains("beta"), "patched content expected: {text}");
+}
+
+/// §4.3: "Word-level highlights appear within each line" — a modified row
+/// shows the removed token on a red background and the added token on green.
+#[test]
+fn test_tui_side_by_side_word_highlights() {
+    use patch_ts::tui::ViewMode;
+    let mut app = TuiApp::new(
+        "let x = compute(alpha);\n".to_string(),
+        "let x = compute(beta);\n".to_string(),
+        "rs",
+    );
+    app.view_mode = ViewMode::SideBySide;
+    let buffer = app.render_preview(100, 8).unwrap();
+    let has_red = (0..buffer.area.height).any(|y| (0..50).any(|x| buffer[(x, y)].bg == Color::Red));
+    let has_green =
+        (0..buffer.area.height).any(|y| (50..100).any(|x| buffer[(x, y)].bg == Color::Green));
+    assert!(
+        has_red,
+        "removed token must be red-highlighted in the left pane"
+    );
+    assert!(
+        has_green,
+        "added token must be green-highlighted in the right pane"
+    );
+}
+
+/// §4.3: "Scrolling is synchronised" — both panes share one scroll offset, so
+/// the same source rows are visible on each side.
+#[test]
+fn test_tui_side_by_side_scroll_is_synchronised() {
+    use patch_ts::tui::ViewMode;
+    let mut original = String::new();
+    for i in 1..=8 {
+        let _ = writeln!(original, "fn line_{i}() {{}}");
+    }
+    let patched = original.clone();
+    let mut app = TuiApp::new(original, patched, "rs");
+    app.view_mode = ViewMode::SideBySide;
+    app.scroll_offset = 3;
+    let buffer = app.render_preview(100, 14).unwrap();
+    let text: String = (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("4 │"),
+        "scrolled panes must start at line 4: {text}"
+    );
+    assert!(
+        !text.contains("1 │"),
+        "line 1 must have scrolled away: {text}"
+    );
+    assert!(text.contains("8 │"), "line 8 must be visible: {text}");
 }
