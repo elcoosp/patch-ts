@@ -323,8 +323,208 @@ fn read_resource(uri: &str, id: &Value) -> Value {
             });
             json!({"jsonrpc":"2.0","id":id,"result":{"contents":[{"uri":uri,"text":serde_json::to_string(&entry).unwrap_or_default(),"mimeType":"application/json"}]}})
         }
+        uri if uri.starts_with("patch-ts://semdiff/")
+            || uri.starts_with("patch-ts://coverage/")
+            || uri.starts_with("patch-ts://gate/")
+            || uri.starts_with("patch-ts://score/")
+            || uri.starts_with("patch-ts://provenance/") =>
+        {
+            read_project_resource(uri, id)
+        }
         _ => json!({"error":"Unknown resource"}),
     }
+}
+
+/// Resources that read per-file state: semantic diff, coverage, gate
+/// results, reliability score and provenance
+/// (docs/patch-ts-v1.10.0.md §3.7).
+fn read_project_resource(uri: &str, id: &Value) -> Value {
+    match uri {
+        uri if uri.starts_with("patch-ts://semdiff/") => {
+            // Semantic diff JSON for a file; the baseline is the most
+            // recent patch recorded in history.
+            let file = uri.strip_prefix("patch-ts://semdiff/").unwrap_or("");
+            let lang = std::path::Path::new(file)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("");
+            let (changes, baseline) = match latest_patch_record(file) {
+                Some(record) => (
+                    json!(crate::semdiff::compute_semantic_diff(
+                        &record.original_content,
+                        &record.patched_content,
+                        lang,
+                    )),
+                    "history",
+                ),
+                None => (json!([]), "none"),
+            };
+            let payload = json!({"file": file, "baseline": baseline, "changes": changes});
+            resource_read(uri, id, &payload)
+        }
+        uri if uri.starts_with("patch-ts://coverage/") => {
+            // Changed lines and uncovered lines. Changed lines come from the
+            // last recorded patch; uncovered means not covered by the
+            // project's lcov tracefile (`just coverage-lcov`) when one
+            // exists.
+            let file = uri.strip_prefix("patch-ts://coverage/").unwrap_or("");
+            let (changed, baseline) = match latest_patch_record(file) {
+                Some(record) => (
+                    crate::coverage::detect_changed_lines(
+                        &record.original_content,
+                        &record.patched_content,
+                    ),
+                    "history",
+                ),
+                None => (Vec::new(), "none"),
+            };
+            let covered = covered_lines_from_lcov(std::path::Path::new("lcov.info"), file);
+            let uncovered: Vec<usize> = changed
+                .iter()
+                .copied()
+                .filter(|line| !covered.contains(line))
+                .collect();
+            let coverage_source = if covered.is_empty() { "none" } else { "lcov" };
+            let payload = json!({
+                "file": file,
+                "baseline": baseline,
+                "changed_lines": changed,
+                "uncovered_lines": uncovered,
+                "coverage_source": coverage_source,
+            });
+            resource_read(uri, id, &payload)
+        }
+        uri if uri.starts_with("patch-ts://gate/") => {
+            // Gate results for a file: the same default stages the CLI runs.
+            let file = uri.strip_prefix("patch-ts://gate/").unwrap_or("main.rs");
+            if let Ok(content) = std::fs::read_to_string(file) {
+                let stages = ["syntax".to_string(), "compile".to_string()];
+                match crate::gate::run_gate(
+                    &stages,
+                    std::path::Path::new(file),
+                    &content,
+                    &content,
+                    30,
+                ) {
+                    Ok(result) => resource_read(uri, id, &json!(result)),
+                    Err(e) => json!({"error": format!("Gate failed: {e}")}),
+                }
+            } else {
+                json!({"error":"File not found"})
+            }
+        }
+        uri if uri.starts_with("patch-ts://score/") => {
+            // Reliability scorecard for a file; the cross-file dimension is
+            // fed from the accurate tree-sitter call graph (§3.6).
+            let file = uri.strip_prefix("patch-ts://score/").unwrap_or("main.rs");
+            match score_file(std::path::Path::new(file)) {
+                Some(score) => resource_read(uri, id, &json!(score)),
+                None => json!({"error":"File not found"}),
+            }
+        }
+        _ => {
+            let file = uri.strip_prefix("patch-ts://provenance/").unwrap_or("");
+            let records = crate::provenance::query_provenance(None, Some(file)).unwrap_or_default();
+            resource_read(uri, id, &json!({"file": file, "records": records}))
+        }
+    }
+}
+
+/// Wrap a payload as the contents of an MCP `resources/read` result.
+fn resource_read(uri: &str, id: &Value, payload: &Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"result":{"contents":[{"uri":uri,"text":serde_json::to_string(payload).unwrap_or_default(),"mimeType":"application/json"}]}})
+}
+
+/// Most recent patch history record for `file`, if any. The record's
+/// original/patched contents are the natural baselines for the semantic
+/// diff and coverage resources.
+fn latest_patch_record(file: &str) -> Option<crate::history::PatchRecord> {
+    crate::history::HistoryManager::new()
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .rev()
+        .find(|record| record.file == file)
+}
+
+/// Lines of `file` with a nonzero hit count in an lcov tracefile, as written
+/// by `just coverage-lcov`. A missing tracefile yields an empty set, so every
+/// changed line counts as uncovered.
+fn covered_lines_from_lcov(
+    tracefile: &std::path::Path,
+    file: &str,
+) -> std::collections::HashSet<usize> {
+    let Ok(content) = std::fs::read_to_string(tracefile) else {
+        return std::collections::HashSet::new();
+    };
+    let mut covered = std::collections::HashSet::new();
+    let mut in_record = false;
+    let mut matches_file = false;
+    let mut record_lines = std::collections::HashSet::new();
+    for line in content.lines() {
+        if let Some(path) = line.strip_prefix("SF:") {
+            in_record = true;
+            matches_file = path == file || path.ends_with(&format!("/{file}"));
+            record_lines.clear();
+        } else if line == "end_of_record" {
+            if matches_file {
+                covered.extend(record_lines.iter().copied());
+            }
+            in_record = false;
+            matches_file = false;
+        } else if in_record && let Some(hit) = line.strip_prefix("DA:") {
+            // `DA:<line>,<count>[,<checksum>]`
+            let mut fields = hit.split(',');
+            if let (Some(line_no), Some(count)) = (fields.next(), fields.next())
+                && let (Ok(line_no), Ok(count)) = (line_no.parse::<usize>(), count.parse::<usize>())
+                && count > 0
+            {
+                record_lines.insert(line_no);
+            }
+        }
+    }
+    covered
+}
+
+/// Reliability scorecard for a file: syntax and compile checks plus the
+/// caller count of the file's entities from the project call graph.
+fn score_file(file: &std::path::Path) -> Option<crate::score::ReliabilityScore> {
+    let content = std::fs::read_to_string(file).ok()?;
+    let syntax_valid = crate::ast::detect_language(file).is_ok_and(|mut lang| {
+        let parse_result = lang.parse(&content);
+        lang.is_valid(&parse_result)
+    });
+    let lang_str = file.extension().and_then(|e| e.to_str()).unwrap_or("rs");
+    let compile_success =
+        crate::compile::compile_check(file, lang_str, 30).is_ok_and(|result| result.success);
+    let cross_file_impact = crossfile_caller_count(file, &content);
+    let ctx = crate::score::ScoreContext {
+        syntax_valid,
+        compile_success,
+        confidence: 0.9,
+        uniqueness_score: 0.5,
+        cross_file_impact,
+        historical_success_rate: crate::score::historical_success_rate(),
+    };
+    Some(crate::score::calculate_score(&ctx))
+}
+
+/// Number of call sites in other files that call entities defined in `file`.
+fn crossfile_caller_count(file: &std::path::Path, content: &str) -> usize {
+    let lang = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let Ok(entities) = crate::semdiff::extract_entities(content, lang) else {
+        return 0;
+    };
+    let graph = crate::crossfile::build_project_call_graph(std::path::Path::new("."));
+    let self_file = file.to_string_lossy();
+    graph
+        .edges
+        .iter()
+        .filter(|edge| {
+            edge.caller_file != self_file
+                && entities.iter().any(|entity| entity.name == edge.callee)
+        })
+        .count()
 }
 
 /// Callees of a symbol: knowledge-graph call sites whose line falls inside
@@ -1072,5 +1272,185 @@ mod tests {
         assert!((default_confidence() - 0.9).abs() < f64::EPSILON);
         assert_eq!(default_context_lines(), 5);
         assert!((default_entropy_threshold() - 2.5).abs() < f64::EPSILON);
+    }
+
+    /// Restores the process-wide working directory on drop. Same pattern as
+    /// `provenance`'s tests: `set_current_dir` is process-global and other
+    /// tests rely on the package root, so the switch must never leak.
+    struct CwdGuard(std::path::PathBuf);
+
+    impl Drop for CwdGuard {
+        fn drop(&mut self) {
+            let _ = std::env::set_current_dir(&self.0);
+        }
+    }
+
+    /// `set_current_dir` is process-global; serialize every test that
+    /// switches the working directory so parallel tests cannot observe each
+    /// other's cwd (and cannot write into the package root's `.patch-ts`).
+    static CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Parse the JSON payload carried by a `resources/read` result.
+    fn payload_of(value: &Value) -> Value {
+        let text = value["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or_default();
+        serde_json::from_str(text).unwrap_or(Value::Null)
+    }
+
+    /// Write a patch history record for `file` into the tempdir that will be
+    /// the working directory of the test.
+    fn seed_history(file: &str, original: &str, patched: &str) {
+        fs::create_dir_all(".patch-ts").unwrap();
+        let record = crate::history::PatchRecord {
+            timestamp: "2026-04-24T00:00:00+00:00".to_string(),
+            file: file.to_string(),
+            original_content: original.to_string(),
+            patched_content: patched.to_string(),
+        };
+        let json = serde_json::to_string(&record).unwrap();
+        let mut content = fs::read_to_string(".patch-ts/history.jsonl").unwrap_or_default();
+        content.push_str(&json);
+        content.push('\n');
+        fs::write(".patch-ts/history.jsonl", content).unwrap();
+    }
+
+    /// §3.7: `patch-ts://semdiff/{file}` returns semantic diff JSON.
+    /// The baseline is the last recorded patch for that file.
+    #[test]
+    fn read_resource_semdiff_uses_last_patch_record() {
+        let _lock = CWD_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = CwdGuard(std::env::current_dir().unwrap());
+        let dir = tempdir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        fs::create_dir_all("src").unwrap();
+        fs::write("src/app.rs", "pub fn beta() -> u32 { 2 }\n").unwrap();
+        seed_history(
+            "src/app.rs",
+            "pub fn alpha() -> u32 { 1 }\n",
+            "pub fn beta() -> u32 { 2 }\n",
+        );
+        let value = read_resource("patch-ts://semdiff/src/app.rs", &json!(1));
+        let payload = payload_of(&value);
+        let changes = payload["changes"].as_array().unwrap();
+        assert!(
+            changes
+                .iter()
+                .any(|c| c["change_type"] == "Removed" && c["entity"]["name"] == "alpha"),
+            "expected removed entity alpha: {payload}"
+        );
+        assert_eq!(payload["baseline"], "history", "{payload}");
+    }
+
+    #[test]
+    fn read_resource_semdiff_without_baseline_reports_none() {
+        let _lock = CWD_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = CwdGuard(std::env::current_dir().unwrap());
+        let dir = tempdir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        let value = read_resource("patch-ts://semdiff/absent.rs", &json!(1));
+        let payload = payload_of(&value);
+        assert_eq!(payload["baseline"], "none", "{payload}");
+        assert_eq!(payload["changes"], json!([]), "{payload}");
+    }
+
+    /// §3.7: `patch-ts://coverage/{file}` returns changed lines and
+    /// uncovered lines. Without lcov data every changed line is uncovered.
+    #[test]
+    fn read_resource_coverage_reports_changed_and_uncovered_lines() {
+        let _lock = CWD_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = CwdGuard(std::env::current_dir().unwrap());
+        let dir = tempdir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        fs::create_dir_all("src").unwrap();
+        fs::write("src/app.rs", "pub fn beta() -> u32 { 2 }\n").unwrap();
+        seed_history(
+            "src/app.rs",
+            "pub fn alpha() -> u32 { 1 }\n",
+            "pub fn beta() -> u32 { 2 }\n\npub fn gamma() -> u32 { 3 }\n",
+        );
+        let value = read_resource("patch-ts://coverage/src/app.rs", &json!(1));
+        let payload = payload_of(&value);
+        assert_eq!(
+            payload["changed_lines"],
+            json!([1, 2, 3]),
+            "expected changed lines 1-3: {payload}"
+        );
+        assert_eq!(payload["coverage_source"], "none", "{payload}");
+        assert_eq!(payload["uncovered_lines"], json!([1, 2, 3]), "{payload}");
+    }
+
+    /// `patch-ts://gate/{file}` runs the gate stages on the file's content.
+    #[test]
+    fn read_resource_gate_runs_stages_on_file() {
+        let _lock = CWD_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = CwdGuard(std::env::current_dir().unwrap());
+        let dir = tempdir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        fs::write("ok.rs", "pub fn fine() -> u32 { 1 }\n").unwrap();
+        let value = read_resource("patch-ts://gate/ok.rs", &json!(1));
+        let payload = payload_of(&value);
+        let stages = payload["stages"].as_array().unwrap();
+        assert!(
+            stages
+                .iter()
+                .any(|s| s["name"] == "syntax" && s["passed"] == true),
+            "expected syntax stage result: {payload}"
+        );
+    }
+
+    /// `patch-ts://score/{file}` computes the reliability scorecard.
+    #[test]
+    fn read_resource_score_computes_reliability_score() {
+        let _lock = CWD_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = CwdGuard(std::env::current_dir().unwrap());
+        let dir = tempdir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        fs::write("ok.rs", "pub fn fine() -> u32 { 1 }\n").unwrap();
+        let value = read_resource("patch-ts://score/ok.rs", &json!(1));
+        let payload = payload_of(&value);
+        assert!(
+            payload["overall"].is_u64(),
+            "expected overall score: {payload}"
+        );
+        assert!(payload["dimensions"].is_object(), "{payload}");
+    }
+
+    /// `patch-ts://provenance/{file}` filters records by file.
+    #[test]
+    fn read_resource_provenance_filters_by_file() {
+        let _lock = CWD_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = CwdGuard(std::env::current_dir().unwrap());
+        let dir = tempdir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        let record = crate::provenance::ProvenanceRecord::new(
+            "src/target.rs",
+            "patch",
+            Some("agent"),
+            Some("model"),
+            json!({"syntax": true}),
+        );
+        crate::provenance::emit_record(&record).unwrap();
+        let value = read_resource("patch-ts://provenance/src/target.rs", &json!(1));
+        let text = serde_json::to_string(&value).unwrap();
+        assert!(text.contains("src/target.rs"), "{text}");
+        let other = read_resource("patch-ts://provenance/src/other.rs", &json!(1));
+        let other_text = serde_json::to_string(&other).unwrap();
+        assert!(
+            !other_text.contains("src/target.rs"),
+            "expected no records for other file: {other_text}"
+        );
     }
 }
