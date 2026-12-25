@@ -491,13 +491,16 @@ fn collect_cross_file_warnings(args: &PatchArgs) -> Vec<String> {
     if old_name == new_name {
         return Vec::new();
     }
-    let project_index = crate::crossfile::build_project_index(Path::new("."));
-    crate::crossfile::find_callers(old_name, &project_index)
+    // docs/patch-ts-v1.10.0.md §3.6: callers come from the accurate
+    // tree-sitter call graph over the project.
+    let graph = crate::crossfile::build_project_call_graph(Path::new("."));
+    graph
+        .callers_of(old_name)
         .into_iter()
-        .map(|caller| {
+        .map(|edge| {
             format!(
                 "Function '{old_name}' was renamed to '{new_name}'. Caller found in {} at line {}",
-                caller.file, caller.line
+                edge.caller_file, edge.caller_line
             )
         })
         .collect()
