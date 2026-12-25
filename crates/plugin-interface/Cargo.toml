@@ -1,0 +1,13 @@
+[package]
+name = "patch-ts-plugin-interface"
+version = "1.19.0"
+edition = "2021"
+description = "Host-side WIT bindings for patch-ts WASM plugins"
+
+[dependencies]
+anyhow = "1.0"
+wasmtime = { version = "50.0", default-features = false, features = ["component-model", "runtime", "cranelift"] }
+wasmtime-wasi = "50.0"
+
+[lints]
+workspace = true
