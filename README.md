@@ -165,7 +165,11 @@ let mut lang = api::language_from_extension("rs")?;
 ### `patch`
 
 Apply a source change using various strategies.  
-**New in v1.18:** Content‑based replacement, SEARCH/REPLACE blocks, entity body replacement, hunk‑fuzzy diff, auto‑relaxation.
+**New in v1.18:** Content‑based replacement, SEARCH/REPLACE blocks, entity body replacement, hunk‑fuzzy diff, auto‑relaxation.  
+**New in v1.15 hardening:** `--validate-first` stages the patch on a copy, parses the proposed content with tree‑sitter and refuses syntax‑breaking patches *before* the real file is touched (exit code 3, file unchanged, recall context printed):
+```bash
+patch-ts patch --file <FILE> --line <N> --old "<EXPECTED>" --new "<REPLACEMENT>" --validate-first
+```
 
 #### Traditional line‑based patch
 ```bash
@@ -250,6 +254,12 @@ patch-ts patch --files "src/**/*.rs" --marker "PATCH‑ME" --new "<NEW_LINE>"
 
 ---
 
+#### `gate --stages adversarial` (v1.15)
+```bash
+patch-ts gate --file <FILE> --stages adversarial [--adversarial-iterations <N>]
+```
+Stress‑tests the patched content before it reaches the test suite: the content must parse cleanly, and deterministic syntax‑fuzz corruptions (extra delimiter, deleted delimiter, unterminated string) must all be caught by the tree‑sitter validator. Default 5 iterations (`--adversarial-iterations 2`).
+
 ### Other commands
 
 (`balance`, `heal`, `explain`, `fix`, `git`, `semdiff`, `provenance`, `gate`, `score`, `index`, `context`, `evolve`, `review`, `attest`, `verify`, `impact`, `entity`, `key`, `recall`, `watch`, `mcp`, `mcp‑http`, `mcp‑gateway`) – updated with new flags and capabilities as described in the original README, plus:
@@ -314,7 +324,16 @@ Example usage via MCP:
 
 ---
 
-## 🎨 Visual Features (unchanged)
+## 🎨 Visual Features
+
+Human‑readable visual output for agents and developers (docs/patch-ts-v1.11.0.md):
+
+- **Gutter diff view** – `patch` and `review` print the old→new transition with a `+` / `-` / `~` / space gutter column like GitHub PR diffs.
+- **Word‑level highlights** – inside modified lines only the changed tokens are marked (green added, red removed); disable with `--no-word-diff`.
+- **Syntax colours** – code lines are highlighted with `syntect`; pick a theme with `--theme dark|light|deuteranopia|highcontrast` (default `dark`).
+- **Colour toggles** – `--no-color` on `patch`, `review`, `explain`, `gate`, `score`, `impact`, plus the standard `NO_COLOR` and `CLICOLOR=0` environment variables.
+- **Markdown reports** – `gate --markdown`, `review --markdown` and `score --markdown` emit PR‑ready Markdown documents.
+- **TUI side‑by‑side** – `patch --tui` review mode offers an aligned side‑by‑side view (`s` key) with line numbers, word‑level highlights and synchronised scrolling (`↑`/`↓`).
 
 ---
 
