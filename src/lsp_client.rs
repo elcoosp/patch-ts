@@ -6,6 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 /// A lightweight, synchronous LSP client for collecting diagnostics.
+#[derive(Debug)]
 pub struct LspClient {
     child: Child,
     reader: BufReader<std::process::ChildStdout>,
@@ -38,7 +39,7 @@ struct PublishDiagnosticsParams {
     diagnostics: Vec<Diagnostic>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Diagnostic {
     pub range: Range,
     pub severity: Option<u32>,
@@ -47,13 +48,13 @@ pub struct Diagnostic {
     pub source: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Range {
     pub start: Position,
     pub end: Position,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Position {
     pub line: u32,
     pub character: u32,
@@ -185,7 +186,38 @@ impl LspClient {
                 }
             }),
         );
+        self.collect_diagnostics(uri, timeout)
+    }
 
+    /// Push new content into an already-open document
+    /// (`textDocument/didChange`, full sync) and collect the server's
+    /// diagnostics for it — the Shadow Editor's post-patch snapshot
+    /// (docs/patch-ts-v1.16.0.md §3.2).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the operation fails.
+    pub fn change_document(
+        &mut self,
+        uri: &str,
+        content: &str,
+        version: i64,
+        timeout: Duration,
+    ) -> Result<Vec<Diagnostic>> {
+        self.send_notification(
+            "textDocument/didChange",
+            &serde_json::json!({
+                "textDocument": { "uri": uri, "version": version },
+                "contentChanges": [ { "text": content } ],
+            }),
+        );
+        self.collect_diagnostics(uri, timeout)
+    }
+
+    /// Pull diagnostics for the current document state (LSP 3.17
+    /// `textDocument/diagnostic`), falling back to listening for
+    /// `textDocument/publishDiagnostics` notifications until `timeout`.
+    fn collect_diagnostics(&mut self, uri: &str, timeout: Duration) -> Result<Vec<Diagnostic>> {
         // Try pulling diagnostics (LSP 3.17)
         if let Ok(resp) = self.request(
             "textDocument/diagnostic",
@@ -237,5 +269,81 @@ impl LspClient {
         let _ = self.child.kill();
         let _ = self.child.wait();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn fake_server_argv() -> (String, Vec<String>) {
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_lsp_server.py");
+        (
+            "python3".to_string(),
+            vec![
+                script.to_str().unwrap().to_string(),
+                "BREAK_ME_CODEGEN".to_string(),
+                "type mismatch".to_string(),
+            ],
+        )
+    }
+
+    fn workspace_root_uri() -> String {
+        format!("file://{}", env!("CARGO_MANIFEST_DIR"))
+    }
+
+    fn document_uri(name: &str) -> String {
+        format!("{}/tests/{}", workspace_root_uri(), name)
+    }
+
+    /// The client speaks the real protocol to a real external process:
+    /// didOpen snapshot, then the Shadow Editor's didChange snapshot
+    /// (docs/patch-ts-v1.16.0.md §3.2) in the same session.
+    #[test]
+    fn client_collects_diagnostics_and_re_snapshots_after_change() {
+        let (program, args) = fake_server_argv();
+        let mut client = LspClient::new(
+            &program,
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+            &workspace_root_uri(),
+        )
+        .expect("fake language server must spawn");
+
+        let uri = document_uri("client_roundtrip.rs");
+        let clean = "fn main() {}\n";
+        let broken = "fn main() {\n    let x = 1; // BREAK_ME_CODEGEN\n}\n";
+
+        let pre = client
+            .get_diagnostics(&uri, clean, "rust", Duration::from_secs(10))
+            .expect("pull for clean content");
+        assert!(pre.is_empty(), "clean content has no diagnostics: {pre:?}");
+
+        let post = client
+            .change_document(&uri, broken, 2, Duration::from_secs(10))
+            .expect("pull after didChange");
+        assert_eq!(post.len(), 1, "the marker line must be flagged: {post:?}");
+        assert_eq!(post[0].severity, Some(1));
+        assert_eq!(post[0].message, "type mismatch");
+        assert_eq!(post[0].range.start.line, 1);
+
+        client.shutdown().expect("server killed");
+    }
+
+    /// docs/patch-ts-v1.16.0.md §6: an explicitly configured server that
+    /// cannot be spawned surfaces a clear error instead of stalling.
+    #[test]
+    fn spawn_failure_names_the_missing_command() {
+        let err = LspClient::new(
+            "patch-ts-no-such-language-server",
+            &[],
+            &workspace_root_uri(),
+        )
+        .expect_err("missing server must fail to spawn");
+        assert!(
+            err.to_string().contains("patch-ts-no-such-language-server"),
+            "error must name the command: {err}"
+        );
     }
 }

@@ -904,3 +904,4 @@
 {"timestamp":"2026-11-01T23:30:27.953100475+00:00","file":"/tmp/.tmpdR6Tln/sample.ts","original_content":"// comment\nconst a = 1;\nconst b = 2;\n","patched_content":"// comment\nconst a = 42;\nconst b = 2;\n"}
 {"timestamp":"2026-11-01T23:30:27.973285784+00:00","file":"/tmp/.tmpyrZpNV/sample.xml","original_content":"<root><item>value</item></root>\n","patched_content":"<root><item>new</item></root>\n"}
 {"timestamp":"2026-11-01T23:30:27.980329043+00:00","file":"/tmp/.tmpH8ppt1/main.zig","original_content":"const std = @import(\"std\");\npub fn main() void {\n    std.debug.print(\"hello\", .{});\n}\n","patched_content":"const std = @import(\"std\");\npub fn main() void {\nstd.debug.print(\"world\", .{});\n}\n"}
+{"timestamp":"2026-12-25T19:31:37.694406311+00:00","file":"/tmp/.tmpwYx68K/sample.rs","original_content":"fn main() {\n    old_line();\n}\n","patched_content":"fn main() {\nnew_line();\n}\n"}
