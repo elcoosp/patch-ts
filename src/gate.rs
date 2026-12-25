@@ -47,23 +47,49 @@ fn gate_compile(file_path: &Path, timeout_secs: u64) -> Result<StageResult> {
     })
 }
 
-fn gate_cross_file(_file_path: &Path, old_content: &str, new_content: &str) -> StageResult {
-    let project_index = crate::crossfile::build_project_index(Path::new("."));
+/// Names of entities present in `old_content` but gone from `new_content`
+/// (removed or renamed). Entity extraction is language-aware via
+/// `semdiff::extract_entities`; for languages it cannot parse the scan falls
+/// back to the bare `fn <name>(` heuristic.
+fn removed_entity_names(old_content: &str, new_content: &str, lang: &str) -> Vec<String> {
+    let old_names = entity_name_set(old_content, lang);
+    let new_names = entity_name_set(new_content, lang);
+    old_names.difference(&new_names).cloned().collect()
+}
+
+fn entity_name_set(source: &str, lang: &str) -> std::collections::HashSet<String> {
+    if let Ok(entities) = crate::semdiff::extract_entities(source, lang) {
+        return entities.into_iter().map(|entity| entity.name).collect();
+    }
+    let mut names = std::collections::HashSet::new();
+    for candidate in source.split("fn ").skip(1) {
+        let name: String = candidate
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if !name.is_empty() {
+            names.insert(name);
+        }
+    }
+    names
+}
+
+/// docs/patch-ts-v1.10.0.md §3.6: "The `gate --stages cross-file` now uses
+/// this accurate graph." Callers are resolved through the real tree-sitter
+/// call graph over the project, so a symbol removed or renamed while callers
+/// remain fails the stage and names every call site at risk.
+fn gate_cross_file(file_path: &Path, old_content: &str, new_content: &str) -> StageResult {
+    let lang = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let removed = removed_entity_names(old_content, new_content, lang);
+    let graph = crate::crossfile::build_project_call_graph(Path::new("."));
     let mut warnings = Vec::new();
-    if let (Some(old_name), Some(new_name)) = (
-        old_content
-            .split("fn ")
-            .nth(1)
-            .and_then(|s| s.split('(').next()),
-        new_content
-            .split("fn ")
-            .nth(1)
-            .and_then(|s| s.split('(').next()),
-    ) && old_name != new_name
-    {
-        let callers = crate::crossfile::find_callers(old_name, &project_index);
-        for caller in callers {
-            warnings.push(format!("{}:{}", caller.file, caller.line));
+    for name in &removed {
+        for edge in graph.callers_of(name) {
+            warnings.push(format!(
+                "{}:{}:{} ({name})",
+                edge.caller_file, edge.caller_line, edge.caller_column
+            ));
         }
     }
     let passed = warnings.is_empty();
