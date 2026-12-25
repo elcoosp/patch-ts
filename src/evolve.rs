@@ -66,6 +66,7 @@ pub fn run_evolution(
             original,
             &candidate.new,
             30,
+            crate::gate::ADVERSARIAL_DEFAULT_ITERATIONS,
         )
         .unwrap_or_else(|_| GateResult {
             passed: false,
