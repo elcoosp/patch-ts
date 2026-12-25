@@ -130,7 +130,15 @@ impl LspClient {
         let mut content_length = 0usize;
         loop {
             let mut line = String::new();
-            self.reader.read_line(&mut line)?;
+            let read = self.reader.read_line(&mut line)?;
+            if read == 0 {
+                // EOF: the server exited without answering (e.g. a broken
+                // shim on PATH). Bail out instead of spinning on the closed
+                // pipe forever.
+                anyhow::bail!(
+                    "language server closed the connection before responding to '{method}'"
+                );
+            }
             if line == "\r\n" {
                 break;
             }
@@ -344,6 +352,22 @@ mod tests {
         assert!(
             err.to_string().contains("patch-ts-no-such-language-server"),
             "error must name the command: {err}"
+        );
+    }
+
+    /// A server that swallows our request, closes stdout and keeps running
+    /// must surface a connection error from `initialize` instead of spinning
+    /// on the closed pipe (observed with broken `rust-analyzer`/`rls` shims
+    /// on `PATH` driving `patch --validate-first` into a busy read loop).
+    #[test]
+    fn server_exit_before_response_errors_cleanly() {
+        let script = "import sys, time; sys.stdin.buffer.readline(); \
+                      sys.stdout.close(); time.sleep(2)";
+        let err = LspClient::new("python3", &["-c", script], &workspace_root_uri())
+            .expect_err("server without a response must fail, not stall");
+        assert!(
+            err.to_string().contains("closed the connection"),
+            "error must describe the dead connection: {err}"
         );
     }
 }
