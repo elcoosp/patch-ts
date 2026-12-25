@@ -1,3 +1,8 @@
+// Host-only modules are gated out of WASM builds so `crates/patch-ts-wasm`
+// can compile the core patching engine for wasm32-unknown-unknown
+// (docs/patch-ts-v1.10.0.md §3.5): terminal UI, filesystem watchers, network
+// transports and the WASM plugin runtime itself have no meaning in a browser
+// sandbox.
 pub mod adaptive;
 pub mod api;
 pub mod ast;
@@ -27,6 +32,7 @@ pub mod identifier;
 pub mod indent;
 pub mod invariant;
 pub mod knowledge;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
 pub mod lsp_client;
 pub mod marker;
@@ -34,15 +40,19 @@ pub mod matching;
 pub mod matching_flex;
 pub mod mcp;
 pub mod mcp_gateway;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mcp_http;
 pub mod num;
 pub mod patch;
 pub mod patchex;
 pub mod pipeline;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod plugin;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod plugin_bindings;
 pub mod provenance;
 pub mod recall;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod remote;
 pub mod render_md;
 pub mod repair;
@@ -56,8 +66,10 @@ pub mod semdiff;
 pub mod session;
 pub mod spec_validate;
 pub mod symbols;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod tui;
 pub mod validate;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod watch;
 pub mod word_diff;
 
