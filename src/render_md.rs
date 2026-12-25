@@ -31,6 +31,31 @@ pub fn print_md(md: &str) {
     }
 }
 
+/// Render a code-review report as Markdown (docs/patch-ts-v1.11.0.md §4.4):
+/// a findings table plus the recommended action, suitable for PR comments.
+#[must_use]
+pub fn render_review_report_md(report: &crate::review::ReviewReport) -> String {
+    let mut md = String::new();
+    md.push_str("## \u{1f4cb} patch\u{2011}ts Code Review Report\n\n");
+    md.push_str("| Agent | Severity | Details |\n");
+    md.push_str("|-------|----------|---------|\n");
+    for finding in &report.findings {
+        let icon = if finding.severity == "pass" {
+            "✅"
+        } else {
+            "❌"
+        };
+        let details = finding.details.replace('|', "\\|");
+        let _ = writeln!(
+            md,
+            "| {} {} | {} | {} |",
+            icon, finding.agent, finding.severity, details
+        );
+    }
+    let _ = writeln!(md, "\n**Action:** {}", report.action);
+    md
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,5 +85,26 @@ mod tests {
     #[test]
     fn print_md_writes_without_panicking() {
         print_md("# hello");
+    }
+
+    #[test]
+    fn review_report_md_lists_findings_and_action() {
+        use crate::review::{AgentFinding, ReviewReport};
+        let report = ReviewReport {
+            findings: vec![AgentFinding {
+                agent: "syntax".to_string(),
+                severity: "pass".to_string(),
+                details: "AST valid".to_string(),
+            }],
+            action: "apply".to_string(),
+            overall_passed: true,
+        };
+        let md = render_review_report_md(&report);
+        assert!(md.contains("## "));
+        assert!(md.contains("| Agent"));
+        assert!(md.contains("syntax"));
+        assert!(md.contains("AST valid"));
+        assert!(md.contains("Action"));
+        assert!(md.contains("apply"));
     }
 }
