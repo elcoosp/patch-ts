@@ -405,6 +405,7 @@ fn handle_patch_tool(args: &Value) -> Value {
         no_auto_repair: false,
         marker: None,
         serial: false,
+        tui: false,
         plugin: None,
         allow_all_paths: false,
         symbol: None,
