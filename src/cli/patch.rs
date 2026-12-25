@@ -27,6 +27,21 @@ pub fn expand_files(pattern: &str) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
+/// Whether the normal side effects of a patch run (history record,
+/// provenance, outcome report) are emitted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SideEffects {
+    Emit,
+    Skip,
+}
+
+/// Before/after content of a patched file and whether anything changed.
+struct PatchOutcome {
+    original: String,
+    patched: String,
+    changed: bool,
+}
+
 ///
 /// # Errors
 ///
@@ -36,6 +51,79 @@ pub fn expand_files(pattern: &str) -> Result<Vec<PathBuf>> {
 ///
 /// Panics when the documented invariant is violated.
 pub fn apply_patch_to_file(file_path: &Path, args: &PatchArgs) -> Result<()> {
+    if args.tui {
+        // docs/patch-ts-v1.2.0.md BRS UC-1: preview the proposed diff in the
+        // TUI; the real file is only written after the user accepts.
+        return apply_patch_with_tui(file_path, args, &crate::tui::interactive_review);
+    }
+    apply_patch_to_file_inner(file_path, args, SideEffects::Emit).map(|_| ())
+}
+
+/// Interactive TUI patch review (docs/patch-ts-v1.2.0.md BRS UC-1): the patch
+/// is applied to a staging copy, previewed in the TUI and only written back to
+/// the real file when the review accepts. `run_tui` receives the original and
+/// proposed content plus the file's language code and returns the user's
+/// decision; the TTY loop is injected so embedders and tests can drive the
+/// same path headlessly.
+///
+/// # Errors
+///
+/// Returns an error if the patch fails, the review rejects the write or the
+/// file cannot be written.
+pub fn apply_patch_with_tui(
+    file_path: &Path,
+    args: &PatchArgs,
+    run_tui: &dyn Fn(&str, &str, &str) -> Result<bool>,
+) -> Result<()> {
+    let original = std::fs::read_to_string(file_path)?;
+    let extension = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("txt");
+    let staging = tempfile::Builder::new()
+        .prefix("patch-ts-tui-")
+        .suffix(&format!(".{extension}"))
+        .tempfile()?;
+    std::fs::write(staging.path(), &original)?;
+    let staged_args = PatchArgs {
+        tui: false,
+        ..args.clone()
+    };
+    let outcome = apply_patch_to_file_inner(staging.path(), &staged_args, SideEffects::Skip)?;
+    if !outcome.changed {
+        anyhow::bail!("No changes proposed for {}", file_path.display());
+    }
+    let accepted = run_tui(&outcome.original, &outcome.patched, extension)?;
+    if accepted {
+        FileManager::new(!args.no_backup).write_atomic(file_path, &outcome.patched)?;
+        let manager = HistoryManager::new();
+        manager.save(
+            &file_path.to_string_lossy(),
+            &outcome.original,
+            &outcome.patched,
+        )?;
+        emit_provenance_record(file_path, args)?;
+        println!("Patch accepted and applied to {}", file_path.display());
+    } else {
+        println!("Patch rejected; {} left unchanged", file_path.display());
+    }
+    Ok(())
+}
+
+/// Patch a single file, recording history/provenance according to `effects`.
+///
+/// # Errors
+///
+/// Returns an error if the operation fails.
+///
+/// # Panics
+///
+/// Panics when the documented invariant is violated.
+fn apply_patch_to_file_inner(
+    file_path: &Path,
+    args: &PatchArgs,
+    effects: SideEffects,
+) -> Result<PatchOutcome> {
     let Ok(mut lang) = crate::ast::detect_language(file_path) else {
         anyhow::bail!(
             "Unsupported file extension .{}",
@@ -95,19 +183,27 @@ pub fn apply_patch_to_file(file_path: &Path, args: &PatchArgs) -> Result<()> {
     if !missing.is_empty() {
         eprintln!("Warning: new identifiers not found in original file: {missing:?}");
     }
-    if patched != original {
+    if patched != original && effects == SideEffects::Emit {
         if args.verify {
             enforce_post_verification(file_path, &original, &patched, args, &mut *lang)?;
         }
         let manager = HistoryManager::new();
         manager.save(&file_path.to_string_lossy(), &original, &patched)?;
     }
-    emit_provenance_record(file_path, args)?;
+    if effects == SideEffects::Emit {
+        emit_provenance_record(file_path, args)?;
+    }
     if args.preserve_comments {
         preserve_comments_after_patch(file_path, &original, args, &mut *lang);
     }
-    report_patch_outcome(args, &options, cross_file_warnings)?;
-    Ok(())
+    if effects == SideEffects::Emit {
+        report_patch_outcome(args, &options, cross_file_warnings)?;
+    }
+    Ok(PatchOutcome {
+        changed: patched != original,
+        original,
+        patched,
+    })
 }
 
 /// Dispatch the requested patch operation based on which CLI arguments are set.
@@ -462,7 +558,8 @@ pub fn handle_patch(args: &PatchArgs) -> Result<()> {
                 }
             }
         };
-        if args.serial {
+        // TUI review is interactive, so --tui implies sequential dispatch.
+        if args.serial || args.tui {
             for path in &paths {
                 process(path)?;
             }
