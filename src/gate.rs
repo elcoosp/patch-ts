@@ -1,6 +1,9 @@
 use anyhow::Result;
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::lsp_client::{Diagnostic, LspClient};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StageResult {
@@ -16,6 +19,358 @@ pub struct GateResult {
 }
 
 // -- Individual stage implementations --
+
+/// docs/patch-ts-v1.16.0.md §3.1: explicit `--lsp-command`/`--lsp-args`
+/// override for the `lsp` stage. The default resolves the per-language
+/// table via [`default_server_chain`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LspGateConfig {
+    pub command: Option<String>,
+    pub args: Option<String>,
+}
+
+/// One default language-server candidate: the program plus the fixed
+/// arguments real servers require (e.g. `typescript-language-server
+/// --stdio`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LspServerCandidate {
+    pub program: &'static str,
+    pub args: &'static [&'static str],
+}
+
+const LSP_STDIO: &[&str] = &["--stdio"];
+const LSP_BARE: &[&str] = &[];
+
+/// docs/patch-ts-v1.16.0.md §3.1 language table: default language server
+/// per file extension, with the spec's fallbacks as later candidates.
+#[must_use]
+pub fn default_server_chain(ext: &str) -> &'static [LspServerCandidate] {
+    match ext {
+        "rs" => &[
+            LspServerCandidate {
+                program: "rust-analyzer",
+                args: LSP_BARE,
+            },
+            LspServerCandidate {
+                program: "rls",
+                args: LSP_BARE,
+            },
+        ],
+        "ts" | "tsx" => &[
+            LspServerCandidate {
+                program: "typescript-language-server",
+                args: LSP_STDIO,
+            },
+            LspServerCandidate {
+                program: "ts-ls",
+                args: LSP_STDIO,
+            },
+        ],
+        "js" | "jsx" | "mjs" | "cjs" => &[
+            LspServerCandidate {
+                program: "typescript-language-server",
+                args: LSP_STDIO,
+            },
+            LspServerCandidate {
+                program: "tsserver",
+                args: LSP_BARE,
+            },
+        ],
+        "py" => &[
+            LspServerCandidate {
+                program: "pyright-langserver",
+                args: LSP_STDIO,
+            },
+            LspServerCandidate {
+                program: "pylsp",
+                args: LSP_BARE,
+            },
+        ],
+        "go" => &[LspServerCandidate {
+            program: "gopls",
+            args: LSP_BARE,
+        }],
+        _ => &[],
+    }
+}
+
+/// LSP `textDocument/didOpen` language id for an extension.
+fn language_id(ext: &str) -> &'static str {
+    match ext {
+        "rs" => "rust",
+        "ts" | "tsx" => "typescript",
+        "js" | "jsx" | "mjs" | "cjs" => "javascript",
+        "py" => "python",
+        "go" => "go",
+        _ => "plaintext",
+    }
+}
+
+/// Look a language-server program up in `PATH` the way `which` does
+/// (docs/patch-ts-v1.16.0.md §3.1 detection).
+#[must_use]
+pub fn lsp_server_on_path(program: &str) -> Option<PathBuf> {
+    let direct = Path::new(program);
+    if direct.is_file() {
+        return Some(direct.to_path_buf());
+    }
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths)
+        .map(|dir| dir.join(program))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Outcome of resolving the `lsp` stage's server command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LspServerResolution {
+    /// argv to spawn (program plus arguments).
+    Command(Vec<String>),
+    /// No server is configured for this language: skip gracefully.
+    Unmapped,
+    /// The language's default servers are not on `PATH`: skip gracefully
+    /// (docs/patch-ts-v1.16.0.md §6: "gracefully degrades if no language
+    /// server is found").
+    MissingFromPath(String),
+    /// An explicitly configured `--lsp-command` that cannot be run: hard
+    /// failure (an explicit misconfiguration must never silently pass).
+    ExplicitCommandMissing(String),
+}
+
+/// Resolve the language-server command for the `lsp` stage: an explicit
+/// [`LspGateConfig`] wins, otherwise the first on-`PATH` candidate from
+/// [`default_server_chain`].
+#[must_use]
+pub fn resolve_lsp_server(
+    chain: &[LspServerCandidate],
+    config: &LspGateConfig,
+) -> LspServerResolution {
+    if let Some(command) = &config.command {
+        if lsp_server_on_path(command).is_none() {
+            return LspServerResolution::ExplicitCommandMissing(command.clone());
+        }
+        let mut argv = vec![command.clone()];
+        argv.extend(
+            config
+                .args
+                .as_deref()
+                .unwrap_or("")
+                .split_whitespace()
+                .map(str::to_string),
+        );
+        return LspServerResolution::Command(argv);
+    }
+    if chain.is_empty() {
+        return LspServerResolution::Unmapped;
+    }
+    for candidate in chain {
+        if lsp_server_on_path(candidate.program).is_some() {
+            let mut argv: Vec<String> = vec![candidate.program.to_string()];
+            argv.extend(candidate.args.iter().map(|&a| a.to_string()));
+            return LspServerResolution::Command(argv);
+        }
+    }
+    LspServerResolution::MissingFromPath(chain[0].program.to_string())
+}
+
+/// Shadow Editor diff (docs/patch-ts-v1.16.0.md §3.2): the diagnostics
+/// present in `post` but absent from the pre-patch baseline `pre`,
+/// compared by full range+message equality so a moved diagnostic does not
+/// count as new.
+#[must_use]
+pub fn diff_diagnostics(pre: &[Diagnostic], post: &[Diagnostic]) -> Vec<Diagnostic> {
+    post.iter()
+        .filter(|diagnostic| !pre.contains(diagnostic))
+        .cloned()
+        .collect()
+}
+
+fn lsp_skip(reason: &str) -> StageResult {
+    StageResult {
+        name: "lsp".to_string(),
+        passed: true,
+        details: format!("skipped: {reason}"),
+    }
+}
+
+/// Severity-1 (error) diagnostics of a snapshot.
+fn lsp_errors(diagnostics: &[Diagnostic]) -> Vec<&Diagnostic> {
+    diagnostics
+        .iter()
+        .filter(|d| d.severity == Some(1))
+        .collect()
+}
+
+/// Human location of a diagnostic, 1-based line as in the §3.1 example
+/// output (`src/main.rs:42 type mismatch`).
+fn lsp_format_location(path: &Path, diagnostic: &Diagnostic) -> String {
+    format!(
+        "{}:{} {}",
+        path.display(),
+        diagnostic.range.start.line + 1,
+        diagnostic.message
+    )
+}
+
+/// §3.1 verdict for a plain run (baseline equals content): report every
+/// diagnostic the server publishes and fail when any are errors.
+fn lsp_plain_verdict(post: &[Diagnostic], program: &str, path: &Path) -> StageResult {
+    let post_errors = lsp_errors(post);
+    let warnings = post.iter().filter(|d| d.severity == Some(2)).count();
+    let passed = post_errors.is_empty();
+    let listed: Vec<String> = if passed {
+        Vec::new()
+    } else {
+        post_errors
+            .iter()
+            .take(5)
+            .map(|d| lsp_format_location(path, d))
+            .collect()
+    };
+    StageResult {
+        name: "lsp".to_string(),
+        passed,
+        details: format!(
+            "{} error(s), {warnings} warning(s) reported by {program}{}",
+            post_errors.len(),
+            if listed.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", listed.join("; "))
+            }
+        ),
+    }
+}
+
+/// §3.2 Shadow Editor verdict: fail only on errors the baseline (`pre`)
+/// did not have, so "fix one thing, break another" patches are caught.
+fn lsp_shadow_verdict(
+    pre: &[Diagnostic],
+    post: &[Diagnostic],
+    program: &str,
+    path: &Path,
+) -> StageResult {
+    let (pre_errors, post_errors) = (lsp_errors(pre), lsp_errors(post));
+    let introduced = diff_diagnostics(pre, post);
+    let new_errors = lsp_errors(&introduced);
+    if new_errors.is_empty() {
+        let fixed = pre_errors.len().saturating_sub(post_errors.len());
+        StageResult {
+            name: "lsp".to_string(),
+            passed: true,
+            details: format!(
+                "no new errors introduced by {program}; {} pre-existing error(s){}",
+                post_errors.len(),
+                if fixed > 0 {
+                    format!(", {fixed} fixed")
+                } else {
+                    String::new()
+                }
+            ),
+        }
+    } else {
+        let listed: Vec<String> = new_errors
+            .iter()
+            .take(5)
+            .map(|d| lsp_format_location(path, d))
+            .collect();
+        StageResult {
+            name: "lsp".to_string(),
+            passed: false,
+            details: format!(
+                "{} new error(s) introduced by {program}: {}",
+                new_errors.len(),
+                listed.join("; ")
+            ),
+        }
+    }
+}
+
+/// docs/patch-ts-v1.16.0.md §3.1/§3.2: `gate --stages lsp` — spawn the
+/// file's real language server, snapshot diagnostics for the baseline
+/// (`old_content`) and the patched content (`new_content`) in one server
+/// session, and report the Shadow Editor verdict.
+///
+/// * Baseline equals patched content (plain `gate` run): the stage fails
+///   when the server reports any error for the current content (§3.1's
+///   `❌ lsp – 3 errors, 1 warning: ...` behaviour).
+/// * Baseline differs (patch review): the stage fails only on newly
+///   introduced errors, so "fix one thing, break another" patches are
+///   caught and pre-existing failures do not block unrelated patches.
+/// * No server found: the stage degrades to a passing `skipped` result
+///   (§6 quality gate); an explicitly configured command that cannot run
+///   fails the stage.
+#[must_use]
+pub fn gate_lsp(
+    file_path: &Path,
+    old_content: &str,
+    new_content: &str,
+    config: &LspGateConfig,
+    timeout_secs: u64,
+) -> StageResult {
+    let ext = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let chain = default_server_chain(ext);
+    let command_line = match resolve_lsp_server(chain, config) {
+        LspServerResolution::Unmapped => {
+            return lsp_skip(&format!("no language server configured for .{ext} files"));
+        }
+        LspServerResolution::MissingFromPath(program) => {
+            return lsp_skip(&format!("{program} (and fallbacks) not found on PATH"));
+        }
+        LspServerResolution::ExplicitCommandMissing(command) => {
+            return StageResult {
+                name: "lsp".to_string(),
+                passed: false,
+                details: format!(
+                    "--lsp-command '{command}' was not found on PATH and is not a file"
+                ),
+            };
+        }
+        LspServerResolution::Command(command_line) => command_line,
+    };
+
+    let path = file_path
+        .canonicalize()
+        .unwrap_or_else(|_| file_path.to_path_buf());
+    let root_uri = format!(
+        "file://{}",
+        path.parent().unwrap_or(Path::new(".")).display()
+    );
+    let uri = format!("file://{}", path.display());
+    let program = command_line[0].clone();
+    let server_args = command_line[1..]
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let mut client = match LspClient::new(&program, &server_args, &root_uri) {
+        Ok(client) => client,
+        Err(e) => {
+            return StageResult {
+                name: "lsp".to_string(),
+                passed: false,
+                details: format!("failed to start language server {program}: {e}"),
+            };
+        }
+    };
+
+    let timeout = Duration::from_secs(timeout_secs.clamp(1, 120));
+    let lang_id = language_id(ext);
+    let snapshots = || -> Result<(Vec<Diagnostic>, Vec<Diagnostic>)> {
+        let baseline = client.get_diagnostics(&uri, old_content, lang_id, timeout)?;
+        let patched = client.change_document(&uri, new_content, 2, timeout)?;
+        Ok((baseline, patched))
+    }();
+    let _ = client.shutdown();
+
+    match snapshots {
+        Ok((_pre, post)) if old_content == new_content => lsp_plain_verdict(&post, &program, &path),
+        Ok((pre, post)) => lsp_shadow_verdict(&pre, &post, &program, &path),
+        Err(e) => StageResult {
+            name: "lsp".to_string(),
+            passed: false,
+            details: format!("language server {program} failed: {e}"),
+        },
+    }
+}
 
 fn gate_syntax(_file_path: &Path, content: &str) -> StageResult {
     use crate::ast::{Language, RustLanguage};
@@ -229,6 +584,7 @@ fn run_stage(
     new_content: &str,
     timeout: u64,
     adversarial_iterations: usize,
+    lsp_config: &LspGateConfig,
 ) -> Result<StageResult> {
     match name {
         "syntax" => Ok(gate_syntax(file_path, new_content)),
@@ -247,6 +603,13 @@ fn run_stage(
         "vuln-check" => Ok(gate_vuln_check(file_path, old_content, new_content)),
         "regression" => Ok(gate_regression(file_path, old_content, new_content)),
         "style" => Ok(gate_style(file_path, old_content, new_content)),
+        "lsp" => Ok(gate_lsp(
+            file_path,
+            old_content,
+            new_content,
+            lsp_config,
+            timeout,
+        )),
         "owasp-tool-poisoning" => Ok(gate_owasp_tool_poisoning(
             file_path,
             old_content,
@@ -279,6 +642,32 @@ pub fn run_gate_parallel(
     timeout: u64,
     adversarial_iterations: usize,
 ) -> Result<GateResult> {
+    run_gate_parallel_with_lsp(
+        stages,
+        file_path,
+        old_content,
+        new_content,
+        timeout,
+        adversarial_iterations,
+        &LspGateConfig::default(),
+    )
+}
+
+/// Execute gate stages in parallel using rayon, with an explicit `lsp`
+/// stage configuration (docs/patch-ts-v1.16.0.md §3.1).
+///
+/// # Errors
+///
+/// Returns an error if the gated operation fails.
+pub fn run_gate_parallel_with_lsp(
+    stages: &[String],
+    file_path: &Path,
+    old_content: &str,
+    new_content: &str,
+    timeout: u64,
+    adversarial_iterations: usize,
+    lsp_config: &LspGateConfig,
+) -> Result<GateResult> {
     let results: Vec<StageResult> = stages
         .iter()
         .map(|stage| {
@@ -287,12 +676,19 @@ pub fn run_gate_parallel(
             let old = old_content.to_string();
             let new = new_content.to_string();
             // Each stage runs in its own scope
-            run_stage(&name, &fp, &old, &new, timeout, adversarial_iterations).unwrap_or_else(|e| {
-                StageResult {
-                    name: name.clone(),
-                    passed: false,
-                    details: format!("Error: {e}"),
-                }
+            run_stage(
+                &name,
+                &fp,
+                &old,
+                &new,
+                timeout,
+                adversarial_iterations,
+                lsp_config,
+            )
+            .unwrap_or_else(|e| StageResult {
+                name: name.clone(),
+                passed: false,
+                details: format!("Error: {e}"),
             })
         })
         .collect();
@@ -317,6 +713,32 @@ pub fn run_gate(
     timeout: u64,
     adversarial_iterations: usize,
 ) -> Result<GateResult> {
+    run_gate_with_lsp(
+        stages,
+        file_path,
+        old_content,
+        new_content,
+        timeout,
+        adversarial_iterations,
+        &LspGateConfig::default(),
+    )
+}
+
+/// Execute gate stages sequentially, with an explicit `lsp` stage
+/// configuration (docs/patch-ts-v1.16.0.md §3.1).
+///
+/// # Errors
+///
+/// Returns an error if the gated operation fails.
+pub fn run_gate_with_lsp(
+    stages: &[String],
+    file_path: &Path,
+    old_content: &str,
+    new_content: &str,
+    timeout: u64,
+    adversarial_iterations: usize,
+    lsp_config: &LspGateConfig,
+) -> Result<GateResult> {
     let mut results = Vec::new();
     let mut all_passed = true;
     for stage in stages {
@@ -327,6 +749,7 @@ pub fn run_gate(
             new_content,
             timeout,
             adversarial_iterations,
+            lsp_config,
         )?;
         if !result.passed {
             all_passed = false;
@@ -582,5 +1005,88 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.stages.len(), 2);
+    }
+
+    /// docs/patch-ts-v1.16.0.md §3.1 language table: `rs` resolves
+    /// rust-analyzer first with `rls` as the fallback.
+    #[test]
+    fn test_default_server_chain() {
+        let rust = default_server_chain("rs");
+        assert_eq!(rust[0].program, "rust-analyzer");
+        assert_eq!(rust[1].program, "rls");
+        assert_eq!(default_server_chain("txt"), []);
+        // Real servers that need `--stdio` carry it in their argv.
+        let ts = default_server_chain("ts");
+        assert_eq!(ts[0].program, "typescript-language-server");
+        assert_eq!(ts[0].args, &["--stdio"]);
+    }
+
+    /// §3.2: the Shadow Editor diff reports exactly the diagnostics absent
+    /// from the baseline; identical diagnostics are not "new".
+    #[test]
+    fn test_diff_diagnostics() {
+        let make = |line: u32, message: &str| crate::lsp_client::Diagnostic {
+            range: crate::lsp_client::Range {
+                start: crate::lsp_client::Position { line, character: 0 },
+                end: crate::lsp_client::Position { line, character: 5 },
+            },
+            severity: Some(1),
+            message: message.to_string(),
+            source: None,
+        };
+        let pre = vec![make(1, "old"), make(2, "kept")];
+        let post = vec![make(2, "kept"), make(7, "new")];
+        let new = diff_diagnostics(&pre, &post);
+        assert_eq!(new.len(), 1);
+        assert_eq!(new[0].message, "new");
+    }
+
+    /// §6 graceful degradation: a plain gate run over a `.txt` file (no
+    /// configured server) skips the stage with a passing result.
+    #[test]
+    fn test_run_gate_lsp_skips_for_unmapped_extension() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("notes.txt");
+        fs::write(&file_path, "text\n").unwrap();
+        let result = run_gate(
+            &["lsp".to_string()],
+            &file_path,
+            "text\n",
+            "text\n",
+            30,
+            ADVERSARIAL_DEFAULT_ITERATIONS,
+        )
+        .unwrap();
+        assert!(result.passed);
+        assert!(
+            result.stages[0].details.contains("skipped"),
+            "unmapped extension must skip: {}",
+            result.stages[0].details
+        );
+    }
+
+    /// §3.1 detection: an explicit `--lsp-command` that cannot run is a
+    /// misconfiguration and fails the stage instead of skipping.
+    #[test]
+    fn test_gate_lsp_explicit_missing_command_fails() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("demo.rs");
+        fs::write(&file_path, "fn main() {}\n").unwrap();
+        let result = gate_lsp(
+            &file_path,
+            "fn main() {}\n",
+            "fn main() {}\n",
+            &LspGateConfig {
+                command: Some("patch-ts-no-such-language-server".to_string()),
+                args: None,
+            },
+            5,
+        );
+        assert!(!result.passed);
+        assert!(
+            result.details.contains("patch-ts-no-such-language-server"),
+            "failure must name the command: {}",
+            result.details
+        );
     }
 }
