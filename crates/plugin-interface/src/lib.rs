@@ -10,6 +10,7 @@
 //! Plugin authors use the mirror bindings in `src/plugin_bindings` (or
 //! `wit-bindgen` directly with the same WIT world) to implement the guest
 //! side; see `examples/sample_plugin` and `docs/plugin-guide.md`.
+#![cfg(not(target_arch = "wasm32"))]
 
 use wasmtime::component::bindgen;
 
