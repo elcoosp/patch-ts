@@ -17,6 +17,19 @@
   - `tests/fixtures/sample_plugin.wasm` is a real component again: rebuilt from `examples/sample_plugin` (bumped to `wit-bindgen` 0.63, `wasm32-wasip2`, which auto-componentizes); the sample crate is now buildable standalone (`[workspace]` table added).
   - `tests/plugin_tests.rs` pins real execution: the reported extra delimiter is actually removed (the old test asserted the pass-through), plus a no-errors identity case; `benches/plugin_benchmark.rs` measures component load and repair-call latency; `cargo run --example plugin_host` demonstrates the host path.
   - `docs/plugin-guide.md` extended with authoring, building (`wasm32-wasip2`), running (`balance --plugin`) and testing instructions.
+- **Incremental parsing** (docs/patch-ts-v1.10.0.md §3.3): re-parses reuse the previous tree instead of parsing from scratch.
+  - `Language::parse_incremental` computes the source diff as a tree-sitter `InputEdit`, applies it to a clone of the old tree and re-parses; the result is always a full, correct parse (`ParseResult::structural_signature` lets tests pin the identity).
+  - The delimiter repair engine (`minimum_cost_repair`, used by `heal`/`balance`) keeps each BFS candidate's parse and re-parses children from their parent's tree; `heal`'s previously unused `incremental` flag now actually selects between incremental and full re-parsing.
+  - `benches/incremental_benchmark.rs` measures incremental vs full re-parse on 400-function sources; `cargo run --example incremental_parse` demonstrates the API.
+- **TOML/JSON structural patching** (docs/patch-ts-v1.10.0.md §3.4): real tree-sitter grammars (`tree-sitter-toml-ng`, `tree-sitter-json`) replace the old full-file text-replacement fallback for `.toml`/`.json`.
+  - `patch --symbol <dotted.path> --old .. --new ..` resolves the path through table headers, dotted keys and inline tables/object nesting, verifies the current value and replaces the value node; string values keep their quote style.
+  - Unresolvable paths list every available path; patches that would break the document are refused without writing (`--force` bypasses); line/content-based patching on config files now goes through grammar validation with rollback.
+  - `tests/config_patch_tests.rs` pins the end-to-end behavior; `cargo run --example config_value_patch` shows the library path.
+- **Real WASM core** (docs/patch-ts-v1.10.0.md §3.5): `apply_patch_wasm` executes the actual patching engines via `patch_ts::api` instead of returning a stub string.
+  - Host-only dependencies (git2, reqwest, tower-lsp, tokio, wasmtime, hyper, notify, ratatui, crossterm, termimad, syntect, wait-timeout) are target-gated behind `cfg(not(target_arch = "wasm32"))` so the core builds for wasm32; gated subcommands report clearly on WASM builds.
+  - New `api::apply_literal_patch_content` is the file-free twin of the CLI's literal patch (line-anchored replace + syntax verification).
+  - CI gains a `wasm` job checking `patch-ts-wasm` for wasm32-wasip1 with wasi-sdk; the crate's contract is content-in/content-out (no filesystem).
+- **MCP knowledge resource** (docs/patch-ts-v1.10.0.md §3.7): `patch-ts://knowledge/{symbol}` returns the symbol's definition, direct callers and callees from the knowledge graph.
 
 ## v1.19.0 (2026-04-27)
 
@@ -70,26 +83,6 @@
 ### Fixed
 - Compilation issues related to MCP tool handler generation.
 - Unused variable warnings in recall and incremental parsing modules.
-
-## v1.14.0 (2026-04-25)
-
-### Added
-- **WASM Build Target**: `crates/patch-ts-wasm` scaffold for compiling core patching to `wasm32-wasi`.
-- **FileSystem Trait**: Abstraction over file I/O with `StdFileSystem` and `VirtualFileSystem` implementations.
-- **Entropy‑based Recall**: `recall --entropy` uses Shannon entropy to select the most information‑dense context lines.
-- **Predictive Pre‑fetch**: `recall --pre-fetch` automatically includes callers/callees and containing function body.
-- **Minimal Recall Mode**: `recall --minimal` outputs a compact context (error, line, best strategy) for extreme token savings.
-- **Session Memory**: `recall --session <ID>` tracks retry attempts and re‑ranks strategies based on past success.
-- **Token Budget Mode**: `recall --max-tokens <N>` enforces a hard token limit with intelligent truncation.
-
-### Changed
-- `RecallArgs` CLI struct updated with all new flags.
-- MCP `RecallParams` extended to support entropy, pre‑fetch, and budget options.
-- Unit tests expanded to cover entropy selection and new recall features.
-
-### Fixed
-- Borrow‑checker issues in `find_containing_symbol_rich`.
-- Duplicate field definitions in recall structs.
 
 ## v1.14.0 (2026-04-25)
 
