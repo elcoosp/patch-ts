@@ -120,6 +120,10 @@ harness = false
 name = "incremental_benchmark"
 harness = false
 
+[[bench]]
+name = "tui_benchmark"
+harness = false
+
 [profile.dev]
 debug = 0
 strip = "debuginfo"
