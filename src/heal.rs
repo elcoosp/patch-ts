@@ -7,6 +7,9 @@ pub struct HealOptions {
     pub max_cost: usize,
     pub heuristic: Heuristic,
     pub apply: bool,
+    /// Re-parse repair candidates incrementally from their parent candidate's
+    /// tree instead of re-parsing each candidate from scratch
+    /// (docs/patch-ts-v1.10.0.md §3.3). Identical results, less parsing work.
     pub incremental: bool,
 }
 
@@ -68,10 +71,17 @@ pub fn heal_file(
                 language,
                 options.max_cost,
                 &options.heuristic,
+                options.incremental,
             )
         }
-        Heuristic::Balanced => minimum_cost_repair(&original, &errors, language, options.max_cost)
-            .unwrap_or_else(|| (original.clone(), vec![], 0)),
+        Heuristic::Balanced => minimum_cost_repair(
+            &original,
+            &errors,
+            language,
+            options.max_cost,
+            options.incremental,
+        )
+        .unwrap_or_else(|| (original.clone(), vec![], 0)),
     };
 
     if options.apply && !actions.is_empty() {
@@ -98,6 +108,7 @@ fn heuristic_repair(
     language: &mut dyn Language,
     max_cost: usize,
     heuristic: &Heuristic,
+    incremental: bool,
 ) -> (String, Vec<RepairAction>, usize) {
     // History‑guided: try to reuse past successful repairs
     if let Heuristic::HistoryGuided = heuristic {
@@ -145,7 +156,7 @@ fn heuristic_repair(
             })
             .collect();
         if let Some((repaired, actions, cost)) =
-            minimum_cost_repair(content, &weighted_errors, language, max_cost)
+            minimum_cost_repair(content, &weighted_errors, language, max_cost, incremental)
         {
             return (repaired, actions, cost);
         }
@@ -153,7 +164,7 @@ fn heuristic_repair(
 
     // Fallback to BFS
     if let Some((repaired, actions, cost)) =
-        minimum_cost_repair(content, errors, language, max_cost)
+        minimum_cost_repair(content, errors, language, max_cost, incremental)
     {
         return (repaired, actions, cost);
     }
