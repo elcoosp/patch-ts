@@ -78,6 +78,28 @@ jobs:
           name: coverage-report
           path: lcov.info
 
+  wasm:
+    name: WASM build (wasm32-wasip1)
+    needs: [fmt, clippy]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: Swatinem/rust-cache@v2
+      # The grammar C sources need a wasm-capable C compiler; wasi-sdk ships
+      # clang with the wasi libc headers (docs/patch-ts-v1.10.0.md §3.5).
+      - name: Install wasi-sdk
+        run: |
+          curl -sL -o /tmp/wasi-sdk.tar.gz \
+            https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sdk-25.0-x86_64-linux.tar.gz
+          tar xzf /tmp/wasi-sdk.tar.gz -C /tmp
+          echo "CC_wasm32_wasip1=/tmp/wasi-sdk-25.0/bin/clang" >> "$GITHUB_ENV"
+          echo "AR_wasm32_wasip1=/tmp/wasi-sdk-25.0/bin/ar" >> "$GITHUB_ENV"
+      - name: Check WASM bindings compile
+        run: cargo check -p patch-ts-wasm --target wasm32-wasip1
+
   build:
     name: Release build (${{ matrix.os }})
     needs: [test]
