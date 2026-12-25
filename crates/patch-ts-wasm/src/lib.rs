@@ -1,3 +1,5 @@
+pub use patch_ts::{api, ast};
+
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
