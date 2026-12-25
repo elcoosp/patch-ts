@@ -1,5 +1,4 @@
 use super::types::ScoreArgs;
-use crate::scorecard::render_scorecard;
 use anyhow::Result;
 ///
 /// # Errors
@@ -31,8 +30,14 @@ pub fn handle_score(args: &ScoreArgs) -> Result<()> {
     let score = crate::score::calculate_score(&ctx);
     if args.json {
         println!("{}", serde_json::to_string(&score)?);
+    } else if args.markdown {
+        // docs/patch-ts-v1.11.0.md §4.4: Markdown scorecard with plain-text
+        // bars, suitable for PR comments.
+        let md = crate::scorecard::render_scorecard_md(&score);
+        crate::render_md::print_md(&md);
     } else {
-        println!("{}", render_scorecard(&score));
+        let colour = crate::diff_view::colour_requested(args.no_color);
+        println!("{}", crate::scorecard::render_scorecard(&score, colour));
     }
     Ok(())
 }
