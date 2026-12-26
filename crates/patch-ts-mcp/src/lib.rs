@@ -19,6 +19,14 @@ pub mod handlers;
 pub mod resources;
 pub mod server;
 
+// Slice 5 of the v1.17.0 workspace refactor (§4 Phase 1): the `patch-ts mcp`,
+// `mcp-http` and `mcp-gateway` subcommand handlers are thin adapters from the
+// CLI crate's argument structs (§3.2) to the server surfaces above, so they
+// live in the crate that owns those servers. Native-only: they build tokio
+// runtimes to drive the transports.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod subcommand;
+
 // §2 G5 compatibility: the historical module names keep resolving through
 // the root package (`patch_ts::mcp`, `patch_ts::mcp_http`,
 // `patch_ts::mcp_gateway`). The implementation lives in the §3.1 modules
