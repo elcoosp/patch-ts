@@ -3248,6 +3248,7 @@ dependencies = [
  "mockito",
  "notify",
  "once_cell",
+ "patch-ts-cli",
  "patch-ts-core",
  "patch-ts-gate",
  "predicates",
@@ -3262,11 +3263,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "similar 3.2.1",
  "strsim",
- "syntect",
  "tempfile",
- "termimad",
  "thiserror 2.0.21",
  "tokio",
  "toml",
@@ -3290,14 +3288,22 @@ dependencies = [
  "tree-sitter-typescript",
  "tree-sitter-xml",
  "tree-sitter-zig",
- "unicode-segmentation",
 ]
 
 [[package]]
 name = "patch-ts-cli"
 version = "1.17.0"
 dependencies = [
- "patch-ts",
+ "anyhow",
+ "clap",
+ "miette",
+ "patch-ts-core",
+ "patch-ts-gate",
+ "serde_json",
+ "similar 3.2.1",
+ "syntect",
+ "termimad",
+ "unicode-segmentation",
 ]
 
 [[package]]
