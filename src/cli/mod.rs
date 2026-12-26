@@ -1,7 +1,6 @@
 use clap::Parser;
 pub mod adapt;
 pub mod attest;
-pub mod balance;
 pub mod context;
 pub mod entity;
 pub mod evolve;
@@ -9,16 +8,12 @@ pub mod fix;
 pub mod generate_tests;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod git;
-pub mod heredoc;
-pub mod heritage;
 pub mod index;
 pub mod key;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod patch;
 pub mod provenance;
 pub mod recall;
 pub mod trace_verify;
@@ -27,11 +22,15 @@ pub mod verify;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod watch;
 
-// Slice 3 of docs/patch-ts-v1.17.0.md §4 Phase 1: the shared argument types
-// and the heal/semdiff/explain/gate/score/review/impact handlers live in the
-// real `patch-ts-cli` crate; re-exported here so the dispatch below and every
-// external `patch_ts::cli::…` path keep working unchanged (§2 G5).
-pub use patch_ts_cli::cli::{explain, gate, heal, impact, review, score, semdiff, types};
+// Slices 3 and 4 of docs/patch-ts-v1.17.0.md §4 Phase 1: the shared argument
+// types, the heal/semdiff/explain/gate/score/review/impact handlers and —
+// new with slice 4 — the patch/balance handlers with their heredoc and
+// SEARCH/REPLACE parsers live in the real `patch-ts-cli` crate; re-exported
+// here so the dispatch below and every external `patch_ts::cli::…` path keep
+// working unchanged (§2 G5).
+pub use patch_ts_cli::cli::{
+    balance, explain, gate, heal, heredoc, heritage, impact, patch, review, score, semdiff, types,
+};
 
 use anyhow::Result;
 use types::{Cli, Command};
