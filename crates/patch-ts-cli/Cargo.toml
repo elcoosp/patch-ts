@@ -10,6 +10,8 @@ repository = "https://github.com/elcoosp/patch-ts"
 patch-ts-core = { path = "../patch-ts-core" }
 patch-ts-gate = { path = "../patch-ts-gate" }
 clap = { version = "4.6", features = ["derive"] }
+# Slice 5: the key handler hex-encodes the SCITT keypair for JSON output.
+hex = "0.4"
 serde_json = "1.0"
 anyhow = "1.0"
 miette = { version = "7.6", features = ["fancy"] }
@@ -46,6 +48,10 @@ tree-sitter-zig = "1.1"
 # Markdown terminal rendering rides on crossterm, which has no wasm32
 # backend; the dependency and its only call site are gated out so the crate
 # builds for wasm32 (docs/patch-ts-v1.10.0.md §3.5, docs/patch-ts-v1.17.0.md §3.2).
+# Slice 5 (§4 Phase 1) moves the host-only `lsp` editor server
+# (tower-lsp + tokio) and the `watch` file-watcher backend (notify, which
+# spawns the configured check command) behind the same gate; `git2` follows
+# the `git` diff handlers they join.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 termimad = "0.35"
 # The TUI review screen and the remote diff fetchers are terminal/network
@@ -55,6 +61,9 @@ ratatui = "0.30"
 crossterm = "0.29"
 reqwest = { version = "0.13", features = ["blocking", "rustls"] }
 git2 = "0.21"
+tower-lsp = "0.20"
+tokio = { version = "1.54", features = ["rt-multi-thread", "io-std", "macros", "fs"] }
+notify = "8.2"
 
 [lints]
 workspace = true
