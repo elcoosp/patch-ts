@@ -7,39 +7,18 @@ pub mod adaptive;
 pub mod api;
 pub mod attest;
 pub mod cli;
-pub mod comment_preserve;
 pub mod config;
 pub mod context;
-pub mod coverage;
 pub mod curiosity;
-pub mod dashboard;
 pub mod extract;
-pub mod file;
 pub mod fix;
-pub mod history;
 pub mod history_adaptive;
 pub mod invariant;
-pub mod knowledge;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lsp;
-pub mod mcp;
-pub mod mcp_gateway;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod mcp_http;
-pub mod patch;
-pub mod patchex;
 pub mod pipeline;
-pub mod provenance;
-pub mod recall;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod remote;
-pub mod sanitize;
 pub mod scitt;
-pub mod session;
 pub mod spec_validate;
-pub mod symbols;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod tui;
 pub mod validate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod watch;
@@ -75,5 +54,24 @@ pub use patch_ts_gate::{audit, compile, evolve, gate, lsp_client, review, score,
 // ...) keeps resolving unchanged (§2 G5).
 pub use patch_ts_cli::{diff_view, highlight, render_md, scorecard, word_diff};
 
+// Slice 4 of docs/patch-ts-v1.17.0.md §4 Phase 1: the domain modules the
+// patch/recall/knowledge engines need (the patch engine itself, the recall
+// engine with its session store, the knowledge graph, the patch history,
+// provenance records, the symbol index, comment re-attachment, the atomic
+// file manager and the LLM-output sanitizer) moved into `patch-ts-core`,
+// the post-patch verification pipeline into `patch-ts-gate` and the MCP
+// surface — server, handlers, resources, gateway, dashboard, coverage —
+// into the real `patch-ts-mcp` crate (§3.1). Re-exported so every existing
+// public path keeps resolving unchanged (§2 G5).
+#[cfg(not(target_arch = "wasm32"))]
+pub use patch_ts_cli::{remote, tui};
+pub use patch_ts_core::{
+    comment_preserve, file, history, knowledge, patch, patchex, provenance, recall, sanitize,
+    session, symbols,
+};
+pub use patch_ts_gate::verify;
+#[cfg(not(target_arch = "wasm32"))]
+pub use patch_ts_mcp::mcp_http;
+pub use patch_ts_mcp::{coverage, dashboard, mcp, mcp_gateway};
+
 pub use cli::run;
-pub mod verify;
