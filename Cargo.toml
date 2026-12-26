@@ -62,11 +62,10 @@ ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 hex = "0.4"
 sha2 = "0.11"
 rand = "0.10"
-similar = "3.2"
-unicode-segmentation = "1.13"
 once_cell = "1.21"
 patch-ts-core = { path = "crates/patch-ts-core" }
 patch-ts-gate = { path = "crates/patch-ts-gate" }
+patch-ts-cli = { path = "crates/patch-ts-cli" }
 tree-sitter-json = "0.24.8"
 tree-sitter-toml-ng = "0.7.0"
 
@@ -75,7 +74,10 @@ tree-sitter-toml-ng = "0.7.0"
 # `crates/patch-ts-wasm` can build the core for wasm32-unknown-unknown
 # (docs/patch-ts-v1.10.0.md §3.5). The WASM plugin runtime itself moved to
 # `patch-ts-core` with workspace slice 1; the compile stage's process timeout
-# moved to `patch-ts-gate` with slice 2.
+# moved to `patch-ts-gate` with slice 2; the visual diff presentation moved to
+# `patch-ts-cli` with slice 3 (termimad rides on crossterm, which has no
+# wasm32 backend; syntect's fancy-regex backend is pure Rust and stays
+# ungated inside the CLI crate).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 git2 = "0.21"
 reqwest = { version = "0.13", features = ["blocking", "rustls"] }
@@ -87,8 +89,6 @@ http-body-util = "0.1"
 notify = "8.2"
 ratatui = "0.30"
 crossterm = "0.29"
-termimad = "0.35"
-syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
 
 [dev-dependencies]
 assert_cmd = "2.2"
@@ -146,6 +146,10 @@ harness = false
 
 [[bench]]
 name = "gate_benchmark"
+harness = false
+
+[[bench]]
+name = "cli_benchmark"
 harness = false
 
 [profile.dev]
