@@ -1,11 +1,30 @@
 [package]
 name = "patch-ts-cli"
 version = "1.17.0"
-edition = "2021"
-description = "cli re‑export crate"
+edition = "2024"
+description = "CLI argument types, command handlers and visual diff presentation for patch-ts (docs/patch-ts-v1.17.0.md §3.2)"
+license = "MIT"
+repository = "https://github.com/elcoosp/patch-ts"
 
 [dependencies]
-patch-ts = { path = "../.." }
+patch-ts-core = { path = "../patch-ts-core" }
+patch-ts-gate = { path = "../patch-ts-gate" }
+clap = { version = "4.6", features = ["derive"] }
+serde_json = "1.0"
+anyhow = "1.0"
+miette = { version = "7.6", features = ["fancy"] }
+similar = "3.2"
+unicode-segmentation = "1.13"
+# Pure-Rust syntax highlighter (fancy-regex backend): builds for wasm32, so
+# the visual diff core stays available to browser builds
+# (docs/patch-ts-v1.10.0.md §3.5).
+syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
+
+# Markdown terminal rendering rides on crossterm, which has no wasm32
+# backend; the dependency and its only call site are gated out so the crate
+# builds for wasm32 (docs/patch-ts-v1.10.0.md §3.5, docs/patch-ts-v1.17.0.md §3.2).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+termimad = "0.35"
 
 [lints]
 workspace = true
