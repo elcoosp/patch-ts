@@ -17,3 +17,13 @@ pub mod highlight;
 pub mod render_md;
 pub mod scorecard;
 pub mod word_diff;
+
+// Slice 4 of the cli crate row (§4 Phase 1): the patch/balance command
+// handlers with their heredoc/SEARCH-REPLACE parsers, the interactive TUI
+// review screen and the remote diff fetchers. Host-only modules (terminal
+// UI, network transports) stay gated out of WASM builds
+// (docs/patch-ts-v1.10.0.md §3.5).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod remote;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod tui;
