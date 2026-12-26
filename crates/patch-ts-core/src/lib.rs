@@ -15,13 +15,28 @@ pub mod plugin;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod plugin_bindings;
 
+// Slice 5 of the v1.17.0 workspace refactor (§4 Phase 1): the remaining
+// domain engines — the in-memory library API, the predictive context engine,
+// SCITT signing with its CRA attestation reporter, the compiler-error fix
+// suggester, the LLM-output diff extractor, the curiosity-driven test
+// generator, the config loader and the adaptive-threshold helpers — moved
+// here next to the engines they drive.
+pub mod adaptive;
+pub mod api;
 pub mod ast;
+pub mod attest;
 pub mod comment_preserve;
+pub mod config;
+pub mod context;
 pub mod crossfile;
+pub mod curiosity;
 pub mod diagnostics;
+pub mod extract;
 pub mod file;
+pub mod fix;
 pub mod fs;
 pub mod history;
+pub mod history_adaptive;
 pub mod identifiers;
 pub mod indent;
 pub mod knowledge;
@@ -35,6 +50,7 @@ pub mod provenance;
 pub mod recall;
 pub mod repair;
 pub mod sanitize;
+pub mod scitt;
 pub mod semdiff;
 pub mod session;
 pub mod symbols;
