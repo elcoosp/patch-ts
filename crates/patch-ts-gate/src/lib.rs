@@ -18,8 +18,14 @@ pub mod audit;
 pub mod compile;
 pub mod evolve;
 pub mod gate;
+// Slice 5 of the v1.17.0 workspace refactor (§4 Phase 1): the invariant
+// checker, the spec-vs-code validator and the sequential pipeline runner are
+// validation-pipeline machinery, so they join the gate crate.
+pub mod invariant;
 pub mod lsp_client;
+pub mod pipeline;
 pub mod review;
 pub mod score;
 pub mod security;
+pub mod spec_validate;
 pub mod verify;
