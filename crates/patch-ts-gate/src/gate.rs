@@ -343,6 +343,18 @@ pub fn gate_lsp(
         .collect::<Vec<_>>();
     let mut client = match LspClient::new(&program, &server_args, &root_uri) {
         Ok(client) => client,
+        // §6 graceful degradation: a resolved server that dies during the
+        // `initialize` handshake (e.g. the rustup proxy shim for a component
+        // that is not installed) is unusable — degrade to a passing skip
+        // exactly like `MissingFromPath` instead of failing every patch.
+        Err(e)
+            if e.to_string()
+                .contains("closed the connection before responding") =>
+        {
+            return lsp_skip(&format!(
+                "{program} closed the connection before answering `initialize`; treating the unusable server as absent (§6)"
+            ));
+        }
         Err(e) => {
             return StageResult {
                 name: "lsp".to_string(),
@@ -364,6 +376,19 @@ pub fn gate_lsp(
     match snapshots {
         Ok((_pre, post)) if old_content == new_content => lsp_plain_verdict(&post, &program, &path),
         Ok((pre, post)) => lsp_shadow_verdict(&pre, &post, &program, &path),
+        // §6 graceful degradation: a resolved server that dies during the
+        // initialize handshake (e.g. the rustup proxy shim for a component
+        // that is not installed) is unusable — the stage degrades to a
+        // passing skip exactly like `MissingFromPath` instead of failing
+        // every patch on the machine.
+        Err(e)
+            if e.to_string()
+                .contains("closed the connection before responding") =>
+        {
+            lsp_skip(&format!(
+                "{program} closed the connection before answering `initialize`; treating the unusable server as absent (§6)"
+            ))
+        }
         Err(e) => StageResult {
             name: "lsp".to_string(),
             passed: false,
@@ -1090,6 +1115,37 @@ mod tests {
         );
     }
 
+    /// §6 graceful degradation: a resolved server that dies during the
+    /// initialize handshake — the rustup proxy shim for a component that is
+    /// not installed behaves exactly like this — degrades to a passing skip
+    /// instead of failing every patch run on the machine.
+    #[cfg(unix)]
+    #[test]
+    fn gate_lsp_skips_when_the_server_dies_during_handshake() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let shim = dir.path().join("dying-server");
+        fs::write(&shim, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+        let file_path = dir.path().join("demo.rs");
+        fs::write(&file_path, "fn main() {}\n").unwrap();
+        let result = gate_lsp(
+            &file_path,
+            "fn main() {}\n",
+            "fn main() { 1 }\n",
+            &LspGateConfig {
+                command: Some(shim.to_string_lossy().into_owned()),
+                args: None,
+            },
+            5,
+        );
+        assert!(
+            result.passed,
+            "unusable server must degrade to skip: {}",
+            result.details
+        );
+        assert!(result.details.contains("skipped"), "{}", result.details);
+    }
     /// §3.1 detection: an explicit `--lsp-command` that cannot run is a
     /// misconfiguration and fails the stage instead of skipping.
     #[test]
