@@ -36,6 +36,16 @@ line-index = "0.1"
 strsim = "0.11"
 similar = "3.2"
 chrono = "0.4"
+# Moved with workspace slice 4 (docs/patch-ts-v1.17.0.md §4 Phase 1):
+# `patch/` applies unified diffs through flickzeug; `sanitize.rs` repairs
+# LLM-produced JSON and strips fenced blocks; `file.rs` materializes atomic
+# writes through tempfile; `symbols.rs` runs tree-sitter queries.
+flickzeug = "0.6"
+jsonrepair = { version = "0.1", features = ["serde"] }
+regex = "1.13"
+# Real dependency, not a dev-only one: `file.rs` `write_atomic` persists
+# through a NamedTempFile rename.
+tempfile = "3.27"
 
 # Host-only dependencies: the WASM plugin runtime cannot build for wasm32, so
 # it stays behind the same gate the root package used
