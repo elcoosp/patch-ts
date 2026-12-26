@@ -70,34 +70,41 @@ We recommend setting up a pre‑commit hook that runs `just fmt && just lint` to
 ├── src/                    # Root package: CLI binary, host-side commands
 │   ├── cli/                # Dispatch table + handlers pending their slice
 │   │   ├── mod.rs          # Dispatch (re-exports slice-moved handlers)
-│   │   ├── patch.rs        # Patch subcommand (slice: handler group 2)
 │   │   ├── entity.rs       # Entity subcommand
 │   │   ├── key.rs          # Key management subcommand
 │   │   └── ...
 │   ├── api.rs              # Library entry points (`patch_ts::api`)
-│   ├── mcp.rs              # MCP server (stdio + HTTP)
-│   ├── tui.rs              # Terminal UI with side-by-side view
 │   ├── scitt.rs            # SCITT provenance and signing
 │   └── ...
 ├── crates/
-│   ├── patch-ts-core/      # AST/language layer, matching, repair/heal,
-│   │                       # semantic diff, call graph, FileSystem
-│   │                       # abstraction, WASM plugin host (slice 1)
+│   ├── patch-ts-core/      # AST/language layer, matching, the patch
+│   │                       # engine, repair/heal, recall + sessions,
+│   │                       # knowledge graph, patch history, symbol index,
+│   │                       # comment preservation, LLM-output sanitizer,
+│   │                       # provenance records, semantic diff, call
+│   │                       # graph, FileSystem abstraction, WASM plugin
+│   │                       # host (slices 1 and 4)
 │   ├── patch-ts-gate/      # Gate stage registry + runners, score, review,
 │   │                       # evolve, security/OWASP, compile check, LSP
-│   │                       # client (slice 2)
+│   │                       # client, post-patch verification (slices 2
+│   │                       # and 4)
 │   ├── patch-ts-cli/       # CLI argument types (cli/types.rs), the
 │   │                       # heal/semdiff/explain/gate/score/review/impact
-│   │                       # handlers and the visual diff presentation
-│   │                       # (highlight, word_diff, diff_view, render_md,
-│   │                       # scorecard) (slice 3)
+│   │                       # handlers and (slice 4) the patch/balance
+│   │                       # handlers with their heredoc and
+│   │                       # SEARCH/REPLACE parsers, the interactive TUI
+│   │                       # and the remote diff fetchers, plus the visual
+│   │                       # diff presentation (highlight, word_diff,
+│   │                       # diff_view, render_md, scorecard)
+│   ├── patch-ts-mcp/       # MCP server (server.rs stdio + HTTP), tool
+│   │                       # handlers, resource handlers, policy gateway,
+│   │                       # dashboard + coverage support (slice 4)
 │   ├── patch-ts-wasm/      # WASM bindings for browser usage
-│   ├── patch-ts-mcp/       # Shell — MCP crate pending (workspace slice 4)
-│   ├── patch-ts-types/     # Shell — shared arg types crate pending
 │   └── plugin-interface/   # WIT plugin contract + wasmtime host bindings
 ├── tests/                  # Integration tests (cross-crate, incl. the
 │   │                       # workspace_core_tests / workspace_gate_tests /
-│   │                       # workspace_cli_tests crate-boundary pins)
+│   │                       # workspace_cli_tests / workspace_mcp_tests
+│   │                       # crate-boundary pins)
 ├── benches/                # Criterion benchmarks
 ├── justfile                # Task runner recipes
 ├── Cargo.toml              # Workspace + root package manifest
@@ -131,6 +138,9 @@ We squash‑merge PRs to keep a linear history. Please ensure your branch is up 
   `patch-ts-cli` crate's `cli/types.rs` (workspace slice 3) and its dispatch
   arm in `src/cli/mod.rs`; once the handler's dependency surface closes over
   the core and gate crates, move the handler file into the crate's `cli/`.
+  MCP tools follow the same rule in `patch-ts-mcp`: the tool schema goes in
+  `handlers.rs`, the `patch-ts://` resource in `resources.rs`, and the
+  policy gate in `gateway.rs` (workspace slice 4).
 - Write doc comments (`///`) for public API items.
 - Use `#[arg]` attributes for clap argument descriptions.
 
