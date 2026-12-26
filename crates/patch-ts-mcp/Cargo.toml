@@ -1,11 +1,36 @@
 [package]
 name = "patch-ts-mcp"
 version = "1.17.0"
-edition = "2021"
-description = "mcp re‑export crate"
+edition = "2024"
+description = "MCP server (stdio + HTTP), tool and resource handlers and policy gateway for patch-ts (docs/patch-ts-v1.17.0.md §3.2)"
+license = "MIT"
+repository = "https://github.com/elcoosp/patch-ts"
 
 [dependencies]
-patch-ts = { path = "../.." }
+patch-ts-core = { path = "../patch-ts-core" }
+patch-ts-gate = { path = "../patch-ts-gate" }
+# §3.2: the MCP tool handlers reuse the CLI crate's argument structs and the
+# `apply_patch_to_file` / `apply_balance_to_file` entry points.
+patch-ts-cli = { path = "../patch-ts-cli" }
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+schemars = { version = "1.2", features = ["derive"] }
+regex = "1.13"
+toml = "1.1"
+
+# The HTTP MCP transport rides on hyper. Network stacks have no wasm32
+# backend, so the HTTP server and the tool handlers that drive the CLI
+# crate's native patch pipeline follow the same gate
+# (docs/patch-ts-v1.10.0.md §3.5).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "1.54", features = ["net", "rt"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+
+[dev-dependencies]
+tempfile = "3.27"
 
 [lints]
 workspace = true
