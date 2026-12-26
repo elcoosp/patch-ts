@@ -21,48 +21,28 @@ repository = "https://github.com/elcoosp/patch-ts"
 readme = "README.md"
 
 [dependencies]
+# Slice 5 of the v1.17.0 workspace refactor (§4 Phase 1) emptied the root
+# package of engine code: the root src/ tree is now the binary shim plus the
+# §2 G5 re-export shell, so the manifest carries only the dispatch
+# dependencies (clap/anyhow/env_logger) and the workspace crates. The engine
+# dependencies (tree-sitter stack via `patch-ts-core`, the crypto stack via
+# scitt, tokio/tower-lsp/notify via the lsp/watch backends) moved with their
+# modules into `patch-ts-core`, `patch-ts-gate`, `patch-ts-cli` and
+# `patch-ts-mcp`.
 clap = { version = "4.6", features = ["derive"] }
-glob = "0.3"
-serde = { version = "1.0", features = ["derive"] }
-toml = "1.1"
-tempfile = "3.27"
 anyhow = "1.0"
-serde_json = "1.0"
-regex = "1.13"
 env_logger = "0.11"
-chrono = "0.4"
-ed25519-dalek = { version = "3.0", features = ["rand_core"] }
-hex = "0.4"
-sha2 = "0.11"
-rand = "0.10"
 patch-ts-core = { path = "crates/patch-ts-core" }
 patch-ts-gate = { path = "crates/patch-ts-gate" }
 patch-ts-cli = { path = "crates/patch-ts-cli" }
 patch-ts-mcp = { path = "crates/patch-ts-mcp" }
 
-# Host-only dependencies: crates that cannot build for wasm32 (terminal I/O,
-# network stacks, process watchers) live behind this gate so
-# `crates/patch-ts-wasm` can build the core for wasm32-unknown-unknown
-# (docs/patch-ts-v1.10.0.md §3.5). The WASM plugin runtime itself moved to
-# `patch-ts-core` with workspace slice 1; the compile stage's process timeout
-# moved to `patch-ts-gate` with slice 2; the visual diff presentation moved to
-# `patch-ts-cli` with slice 3 (termimad rides on crossterm, which has no
-# wasm32 backend; syntect's fancy-regex backend is pure Rust and stays
-# ungated inside the CLI crate). Slice 4 moved the TUI, the remote diff
-# fetchers and the HTTP MCP transport out of the root package: ratatui,
-# crossterm, reqwest, hyper, hyper-util and http-body-util left the root
-# manifest (the first five follow their modules into `patch-ts-cli` and
-# `patch-ts-mcp` behind the same gate).
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-git2 = "0.21"
-tower-lsp = "0.20"
-tokio = { version = "1.54", features = ["rt-multi-thread", "io-std", "macros", "fs"] }
-notify = "8.2"
-
 [dev-dependencies]
 # Test-only users: `repair_tests` maps byte offsets to line/column via
 # LineIndex and `tui_tests` asserts on ratatui styles; the library itself no
-# longer needs either after workspace slice 4.
+# longer needs either after workspace slice 4. `serde_json`/`tempfile` are
+# test/bench/example-only since slice 5 moved the last library consumers
+# into the crates.
 line-index = "0.1"
 ratatui = "0.30"
 assert_cmd = "2.2"
@@ -73,6 +53,8 @@ criterion = "0.8"
 predicates = "3.1.4"
 jsonschema = "0.60"
 mockito = "1.7"
+serde_json = "1.0"
+tempfile = "3.27"
 
 [[bench]]
 name = "patch_benchmark"
