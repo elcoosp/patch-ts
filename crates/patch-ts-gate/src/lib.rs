@@ -22,3 +22,4 @@ pub mod lsp_client;
 pub mod review;
 pub mod score;
 pub mod security;
+pub mod verify;
