@@ -68,9 +68,9 @@ We recommend setting up a pre‑commit hook that runs `just fmt && just lint` to
 ```
 .
 ├── src/                    # Root package: CLI binary, host-side commands
-│   ├── cli/                # CLI argument parsing and command handlers
-│   │   ├── types.rs        # All argument structs
-│   │   ├── mod.rs          # Dispatch table
+│   ├── cli/                # Dispatch table + handlers pending their slice
+│   │   ├── mod.rs          # Dispatch (re-exports slice-moved handlers)
+│   │   ├── patch.rs        # Patch subcommand (slice: handler group 2)
 │   │   ├── entity.rs       # Entity subcommand
 │   │   ├── key.rs          # Key management subcommand
 │   │   └── ...
@@ -78,10 +78,6 @@ We recommend setting up a pre‑commit hook that runs `just fmt && just lint` to
 │   ├── mcp.rs              # MCP server (stdio + HTTP)
 │   ├── tui.rs              # Terminal UI with side-by-side view
 │   ├── scitt.rs            # SCITT provenance and signing
-│   ├── highlight.rs        # Syntax highlighting via syntect
-│   ├── word_diff.rs        # Word-level diff
-│   ├── scorecard.rs        # Terminal scorecard rendering
-│   ├── render_md.rs        # Markdown report generation
 │   └── ...
 ├── crates/
 │   ├── patch-ts-core/      # AST/language layer, matching, repair/heal,
@@ -90,13 +86,18 @@ We recommend setting up a pre‑commit hook that runs `just fmt && just lint` to
 │   ├── patch-ts-gate/      # Gate stage registry + runners, score, review,
 │   │                       # evolve, security/OWASP, compile check, LSP
 │   │                       # client (slice 2)
+│   ├── patch-ts-cli/       # CLI argument types (cli/types.rs), the
+│   │                       # heal/semdiff/explain/gate/score/review/impact
+│   │                       # handlers and the visual diff presentation
+│   │                       # (highlight, word_diff, diff_view, render_md,
+│   │                       # scorecard) (slice 3)
 │   ├── patch-ts-wasm/      # WASM bindings for browser usage
-│   ├── patch-ts-cli/       # Shell — CLI crate pending (workspace slice 3)
 │   ├── patch-ts-mcp/       # Shell — MCP crate pending (workspace slice 4)
+│   ├── patch-ts-types/     # Shell — shared arg types crate pending
 │   └── plugin-interface/   # WIT plugin contract + wasmtime host bindings
 ├── tests/                  # Integration tests (cross-crate, incl. the
-│   │                       # workspace_core_tests / workspace_gate_tests
-│   │                       # crate-boundary pins)
+│   │                       # workspace_core_tests / workspace_gate_tests /
+│   │                       # workspace_cli_tests crate-boundary pins)
 ├── benches/                # Criterion benchmarks
 ├── justfile                # Task runner recipes
 ├── Cargo.toml              # Workspace + root package manifest
@@ -126,7 +127,10 @@ We squash‑merge PRs to keep a linear history. Please ensure your branch is up 
 - Prefer `anyhow::Result` for fallible functions; use `thiserror` for library errors.
 - Keep functions small and focused. A function should do one thing well.
 - Use `serde` derives for serializable types.
-- When adding a new CLI subcommand, place it in `src/cli/` and register it in `types.rs` and `mod.rs`.
+- When adding a new CLI subcommand, register its argument struct in the
+  `patch-ts-cli` crate's `cli/types.rs` (workspace slice 3) and its dispatch
+  arm in `src/cli/mod.rs`; once the handler's dependency surface closes over
+  the core and gate crates, move the handler file into the crate's `cli/`.
 - Write doc comments (`///`) for public API items.
 - Use `#[arg]` attributes for clap argument descriptions.
 
