@@ -19,12 +19,42 @@ unicode-segmentation = "1.13"
 # the visual diff core stays available to browser builds
 # (docs/patch-ts-v1.10.0.md §3.5).
 syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
+# Moved with workspace slice 4 (docs/patch-ts-v1.17.0.md §4 Phase 1): the
+# patch handler fans out over glob patterns and rayon; the TUI walks the
+# same tree-sitter grammars the core uses for its highlight spans.
+glob = "0.3"
+rayon = "1.12"
+tempfile = "3.27"
+tree-sitter = "0.27"
+tree-sitter-rust = "0.24"
+tree-sitter-typescript = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-python = "0.25"
+tree-sitter-go = "0.25"
+tree-sitter-ruby = "0.23"
+tree-sitter-php = "0.25"
+tree-sitter-html = "0.23"
+tree-sitter-xml = "0.7"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-c-sharp = "0.23"
+tree-sitter-swift = "0.7"
+tree-sitter-scala = "0.26"
+tree-sitter-zig = "1.1"
 
 # Markdown terminal rendering rides on crossterm, which has no wasm32
 # backend; the dependency and its only call site are gated out so the crate
 # builds for wasm32 (docs/patch-ts-v1.10.0.md §3.5, docs/patch-ts-v1.17.0.md §3.2).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 termimad = "0.35"
+# The TUI review screen and the remote diff fetchers are terminal/network
+# features with no wasm32 backend; they follow the same gate
+# (docs/patch-ts-v1.10.0.md §3.5).
+ratatui = "0.30"
+crossterm = "0.29"
+reqwest = { version = "0.13", features = ["blocking", "rustls"] }
+git2 = "0.21"
 
 [lints]
 workspace = true
