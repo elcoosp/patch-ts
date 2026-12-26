@@ -1,7 +1,7 @@
 //! Domain core of patch-ts (docs/patch-ts-v1.17.0.md §3.1/§3.2): the AST and
 //! language layer, matching strategies, delimiter repair and heal heuristics,
-//! the WASM plugin host, the `FileSystem` abstraction and the semantic-diff
-//! engine.
+//! the WASM plugin host, the `FileSystem` abstraction, the call-graph/impact
+//! engine and the semantic-diff engine.
 //!
 //! Slice 1 of the v1.17.0 workspace refactor moved these modules out of the
 //! root package ("Move source files from `src/` into their target crates",
@@ -16,6 +16,7 @@ pub mod plugin;
 pub mod plugin_bindings;
 
 pub mod ast;
+pub mod crossfile;
 pub mod diagnostics;
 pub mod fs;
 pub mod identifiers;

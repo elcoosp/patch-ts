@@ -495,11 +495,9 @@ pub struct ContextArgs {
     pub json: bool,
 }
 
-// `PatchArgs` deliberately mirrors the CLI surface of the `patch` subcommand,
-// which exposes ~20 independent boolean flags. Fragmenting them into artificial
-// nested groups would obscure the help output and the 1:1 flag mapping, so the
-// `struct_excessive_bools` lint is consciously exempted for this clap mirror.
-#[allow(clippy::struct_excessive_bools)]
+// The `struct_excessive_bools` pedantic lint is consciously exempted for this
+// clap mirror in the workspace `[workspace.lints.clippy]` table (root
+// Cargo.toml), with the rationale recorded there.
 #[derive(Parser, Debug, Clone)]
 pub struct PatchArgs {
     #[arg(short, long, required_unless_present = "files")]

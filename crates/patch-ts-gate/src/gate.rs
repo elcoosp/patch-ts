@@ -475,6 +475,29 @@ fn gate_semdiff(file_path: &Path, old_content: &str, new_content: &str) -> Stage
     }
 }
 
+/// Every stage [`run_stage`] dispatches, in registry order
+/// (docs/patch-ts-v1.17.0.md §3.1: "gate.rs — stage registry + runners").
+///
+/// The legacy `cross‑file` spelling (with the U+2011 non-breaking hyphen,
+/// used by `review` since v1.9.0) stays an accepted alias of `cross_file`
+/// for backwards compatibility.
+pub const STAGE_REGISTRY: &[&str] = &[
+    "syntax",
+    "adversarial",
+    "compile",
+    "cross_file",
+    "test",
+    "semdiff",
+    "swe-bench",
+    "vuln-check",
+    "regression",
+    "style",
+    "lsp",
+    "owasp-tool-poisoning",
+    "owasp-prompt-injection",
+    "owasp-supply-chain",
+];
+
 /// Default number of adversarial corruption cases run by
 /// [`gate_adversarial`] (docs/patch-ts-v1.15.0.md §8: "default 5").
 pub const ADVERSARIAL_DEFAULT_ITERATIONS: usize = 5;
@@ -629,7 +652,9 @@ fn run_stage(
     }
 }
 
-/// Execute gate stages in parallel using rayon.
+/// Execute gate stages, collecting one verdict per stage (stages run in
+/// list order; the historical "parallel via rayon" claim was never wired up
+/// and the runners are deliberately sequential).
 ///
 /// # Errors
 ///
@@ -653,7 +678,7 @@ pub fn run_gate_parallel(
     )
 }
 
-/// Execute gate stages in parallel using rayon, with an explicit `lsp`
+/// Execute gate stages in list order, with an explicit `lsp`
 /// stage configuration (docs/patch-ts-v1.16.0.md §3.1).
 ///
 /// # Errors

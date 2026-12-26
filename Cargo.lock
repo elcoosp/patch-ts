@@ -3249,7 +3249,7 @@ dependencies = [
  "notify",
  "once_cell",
  "patch-ts-core",
- "patch-ts-plugin-interface",
+ "patch-ts-gate",
  "predicates",
  "proptest",
  "rand 0.10.3",
@@ -3291,9 +3291,6 @@ dependencies = [
  "tree-sitter-xml",
  "tree-sitter-zig",
  "unicode-segmentation",
- "wait-timeout",
- "wasmtime",
- "wit-bindgen 0.63.0",
 ]
 
 [[package]]
@@ -3309,6 +3306,7 @@ version = "1.17.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "glob",
  "line-index",
  "miette",
  "patch-ts-plugin-interface",
@@ -3345,7 +3343,13 @@ dependencies = [
 name = "patch-ts-gate"
 version = "1.17.0"
 dependencies = [
- "patch-ts",
+ "anyhow",
+ "patch-ts-core",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "wait-timeout",
 ]
 
 [[package]]

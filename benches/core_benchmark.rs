@@ -57,16 +57,23 @@ fn bench_core_matching(c: &mut Criterion) {
     let mut group = c.benchmark_group("core_matching");
     let base = synthetic_source(400);
     let lines: Vec<&str> = base.lines().collect();
-    for (label, expected) in [
-        ("exact", "fn func_7(a: usize, b: usize) -> usize {"),
-        ("whitespace", "fn  func_7( a: usize,  b: usize ) -> usize {"),
-        ("missing", "fn func_7(a: usize) -> usize {"),
+    // The parameter-dropped variant only reaches ~0.56 confidence through the
+    // relaxation cascade, so its leg runs at the 0.5 threshold it can actually
+    // meet; the exact and whitespace legs match at the default 0.8.
+    for (label, expected, threshold) in [
+        ("exact", "fn func_7(a: usize, b: usize) -> usize {", 0.8),
+        (
+            "whitespace",
+            "fn  func_7( a: usize,  b: usize ) -> usize {",
+            0.8,
+        ),
+        ("missing", "fn func_7(a: usize) -> usize {", 0.5),
     ] {
         group.bench_with_input(
             BenchmarkId::new("fuzzy_match_line", label),
-            &expected,
-            |b, exp| {
-                b.iter(|| fuzzy_match_line(&lines, 30, exp, 8, 0.8, 0.5, &base).unwrap());
+            &(expected, threshold),
+            |b, (exp, threshold)| {
+                b.iter(|| fuzzy_match_line(&lines, 30, exp, 8, *threshold, 0.5, &base).unwrap());
             },
         );
     }

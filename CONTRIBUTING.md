@@ -55,7 +55,7 @@ We use a [`justfile`](justfile) for common tasks. Run `just` to see all availabl
 - `just test-verbose` – Run tests with output (`--nocapture`).
 - `just fmt` – Format code with `rustfmt`.
 - `just lint` – Lint with `clippy` (`-D warnings`).
-- `just bench` – Run benchmarks (requires nightly toolchain).
+- `just bench` – Run benchmarks (criterion, stable toolchain).
 - `just run -- <args>` – Run the binary with arguments.
 - `just install` – Install the binary locally via `cargo install --path .`.
 
@@ -67,32 +67,39 @@ We recommend setting up a pre‑commit hook that runs `just fmt && just lint` to
 
 ```
 .
-├── src/
-│   ├── ast.rs              # AST traversal, Language trait, entity definitions
-│   ├── patch.rs            # Core patching logic (literal, diff, marker, symbol)
-│   ├── matching.rs         # Cascade matching strategies
-│   ├── repair/             # Delimiter balancing and search
-│   ├── gate.rs             # Validation gate pipeline
+├── src/                    # Root package: CLI binary, host-side commands
 │   ├── cli/                # CLI argument parsing and command handlers
 │   │   ├── types.rs        # All argument structs
 │   │   ├── mod.rs          # Dispatch table
 │   │   ├── entity.rs       # Entity subcommand
 │   │   ├── key.rs          # Key management subcommand
 │   │   └── ...
+│   ├── api.rs              # Library entry points (`patch_ts::api`)
 │   ├── mcp.rs              # MCP server (stdio + HTTP)
-│   ├── tui.rs              # Terminal UI with side‑by‑side view
+│   ├── tui.rs              # Terminal UI with side-by-side view
 │   ├── scitt.rs            # SCITT provenance and signing
-│   ├── semdiff.rs          # Semantic diff engine
 │   ├── highlight.rs        # Syntax highlighting via syntect
-│   ├── word_diff.rs        # Word‑level diff
+│   ├── word_diff.rs        # Word-level diff
 │   ├── scorecard.rs        # Terminal scorecard rendering
 │   ├── render_md.rs        # Markdown report generation
-│   ├── parse_cache.rs      # Incremental parsing cache (experimental)
 │   └── ...
-├── tests/                  # Integration and unit tests
+├── crates/
+│   ├── patch-ts-core/      # AST/language layer, matching, repair/heal,
+│   │                       # semantic diff, call graph, FileSystem
+│   │                       # abstraction, WASM plugin host (slice 1)
+│   ├── patch-ts-gate/      # Gate stage registry + runners, score, review,
+│   │                       # evolve, security/OWASP, compile check, LSP
+│   │                       # client (slice 2)
+│   ├── patch-ts-wasm/      # WASM bindings for browser usage
+│   ├── patch-ts-cli/       # Shell — CLI crate pending (workspace slice 3)
+│   ├── patch-ts-mcp/       # Shell — MCP crate pending (workspace slice 4)
+│   └── plugin-interface/   # WIT plugin contract + wasmtime host bindings
+├── tests/                  # Integration tests (cross-crate, incl. the
+│   │                       # workspace_core_tests / workspace_gate_tests
+│   │                       # crate-boundary pins)
 ├── benches/                # Criterion benchmarks
 ├── justfile                # Task runner recipes
-├── Cargo.toml              # Dependencies and metadata
+├── Cargo.toml              # Workspace + root package manifest
 └── README.md               # Project overview
 ```
 

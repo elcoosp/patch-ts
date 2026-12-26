@@ -283,11 +283,10 @@ impl LspClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
+    use std::path::PathBuf;
 
     fn fake_server_argv() -> (String, Vec<String>) {
-        let script =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_lsp_server.py");
+        let script = fake_server_script();
         (
             "python3".to_string(),
             vec![
@@ -296,6 +295,25 @@ mod tests {
                 "type mismatch".to_string(),
             ],
         )
+    }
+
+    /// The fixture lives at the repository root's `tests/` (shared with the
+    /// root package's lsp gate integration tests), so resolve it by walking
+    /// up from this crate's manifest dir instead of assuming the crate sits
+    /// at the workspace root.
+    fn fake_server_script() -> PathBuf {
+        let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        loop {
+            let candidate = dir.join("tests/fixtures/fake_lsp_server.py");
+            if candidate.is_file() {
+                return candidate;
+            }
+            assert!(
+                dir.pop(),
+                "fake_lsp_server.py fixture not found above {}",
+                env!("CARGO_MANIFEST_DIR")
+            );
+        }
     }
 
     fn workspace_root_uri() -> String {

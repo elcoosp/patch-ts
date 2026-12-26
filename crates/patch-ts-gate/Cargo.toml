@@ -1,11 +1,26 @@
 [package]
 name = "patch-ts-gate"
 version = "1.17.0"
-edition = "2021"
-description = "gate re‑export crate"
+edition = "2024"
+description = "Validation pipeline: gate stage registry and runners, scoring, review, evolution, patch audit and OWASP scanning for patch-ts (docs/patch-ts-v1.17.0.md §3.2)"
+license = "MIT"
+repository = "https://github.com/elcoosp/patch-ts"
 
 [dependencies]
-patch-ts = { path = "../.." }
+patch-ts-core = { path = "../patch-ts-core" }
+anyhow = "1.0"
+regex = "1.13"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# Real dependency, not a dev-only one: the compile stage materializes compiler
+# scratch dirs through `tempfile` (compile.rs `compile_check`).
+tempfile = "3.27"
+
+# The compile stage times out runaway compilers; process timeouts have no
+# meaning under wasm32, so the dependency follows the same gate the root
+# package used (docs/patch-ts-v1.10.0.md §3.5, docs/patch-ts-v1.17.0.md §3.2).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wait-timeout = "0.2"
 
 [lints]
 workspace = true

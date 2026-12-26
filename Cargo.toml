@@ -65,26 +65,25 @@ rand = "0.10"
 similar = "3.2"
 unicode-segmentation = "1.13"
 once_cell = "1.21"
-patch-ts-plugin-interface = { path = "crates/plugin-interface" }
 patch-ts-core = { path = "crates/patch-ts-core" }
+patch-ts-gate = { path = "crates/patch-ts-gate" }
 tree-sitter-json = "0.24.8"
 tree-sitter-toml-ng = "0.7.0"
 
 # Host-only dependencies: crates that cannot build for wasm32 (terminal I/O,
-# network stacks, process watchers, the WASM plugin runtime itself) live behind
-# this gate so `crates/patch-ts-wasm` can build the core for
-# wasm32-unknown-unknown (docs/patch-ts-v1.10.0.md §3.5).
+# network stacks, process watchers) live behind this gate so
+# `crates/patch-ts-wasm` can build the core for wasm32-unknown-unknown
+# (docs/patch-ts-v1.10.0.md §3.5). The WASM plugin runtime itself moved to
+# `patch-ts-core` with workspace slice 1; the compile stage's process timeout
+# moved to `patch-ts-gate` with slice 2.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 git2 = "0.21"
 reqwest = { version = "0.13", features = ["blocking", "rustls"] }
 tower-lsp = "0.20"
 tokio = { version = "1.54", features = ["rt-multi-thread", "io-std", "macros", "fs"] }
-wasmtime = "50.0"
-wit-bindgen = "0.63"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
-wait-timeout = "0.2"
 notify = "8.2"
 ratatui = "0.30"
 crossterm = "0.29"
@@ -145,6 +144,10 @@ harness = false
 name = "core_benchmark"
 harness = false
 
+[[bench]]
+name = "gate_benchmark"
+harness = false
+
 [profile.dev]
 debug = 0
 strip = "debuginfo"
@@ -157,6 +160,12 @@ opt-level = 1
 
 [workspace.lints.clippy]
 pedantic = { level = "deny", priority = -1 }
+# `PatchArgs` deliberately mirrors the `patch` subcommand's ~20 independent
+# boolean flags one-to-one (docs/patch-ts-v1.17.0.md §2 G5 keeps the CLI
+# surface unchanged); fragmenting them into artificial nested groups would
+# obscure both the clap help output and the 1:1 flag mapping, so the pedantic
+# lint is consciously exempted here instead of inline on the struct.
+struct_excessive_bools = { level = "allow", priority = 1 }
 
 [lints]
 workspace = true
