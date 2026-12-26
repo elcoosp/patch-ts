@@ -13,11 +13,9 @@ pub mod context;
 pub mod coverage;
 pub mod curiosity;
 pub mod dashboard;
-pub mod diff_view;
 pub mod extract;
 pub mod file;
 pub mod fix;
-pub mod highlight;
 pub mod history;
 pub mod history_adaptive;
 pub mod invariant;
@@ -35,10 +33,8 @@ pub mod provenance;
 pub mod recall;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod remote;
-pub mod render_md;
 pub mod sanitize;
 pub mod scitt;
-pub mod scorecard;
 pub mod session;
 pub mod spec_validate;
 pub mod symbols;
@@ -47,7 +43,6 @@ pub mod tui;
 pub mod validate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod watch;
-pub mod word_diff;
 
 // Slice 1 of docs/patch-ts-v1.17.0.md §4 Phase 1: the AST, matching, repair,
 // plugin, filesystem and semantic-diff domain now lives in the real
@@ -69,6 +64,16 @@ pub use patch_ts_core::{plugin, plugin_bindings};
 // `patch-ts-core` (§3.2). Re-exported for the same §2 G5 compatibility
 // contract.
 pub use patch_ts_gate::{audit, compile, evolve, gate, lsp_client, review, score, security};
+
+// Slice 3 of docs/patch-ts-v1.17.0.md §4 Phase 1: the CLI surface — the
+// shared clap argument types, the heal/semdiff/explain/gate/score/review/
+// impact handlers and the visual diff presentation (highlight, word diff,
+// gutter diff view, Markdown reports, scorecard) — now lives in the real
+// `patch-ts-cli` crate, which depends only on `patch-ts-core` and
+// `patch-ts-gate` (§3.2). Re-exported so every existing public path
+// (`patch_ts::cli::types`, `patch_ts::diff_view`, `patch_ts::scorecard`,
+// ...) keeps resolving unchanged (§2 G5).
+pub use patch_ts_cli::{diff_view, highlight, render_md, scorecard, word_diff};
 
 pub use cli::run;
 pub mod verify;
