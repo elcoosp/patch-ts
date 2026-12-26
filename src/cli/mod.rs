@@ -5,16 +5,12 @@ pub mod balance;
 pub mod context;
 pub mod entity;
 pub mod evolve;
-pub mod explain;
 pub mod fix;
-pub mod gate;
 pub mod generate_tests;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod git;
-pub mod heal;
 pub mod heredoc;
 pub mod heritage;
-pub mod impact;
 pub mod index;
 pub mod key;
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,15 +21,17 @@ pub mod mcp;
 pub mod patch;
 pub mod provenance;
 pub mod recall;
-pub mod review;
-pub mod score;
-pub mod semdiff;
 pub mod trace_verify;
-pub mod types;
 pub mod undo;
 pub mod verify;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod watch;
+
+// Slice 3 of docs/patch-ts-v1.17.0.md §4 Phase 1: the shared argument types
+// and the heal/semdiff/explain/gate/score/review/impact handlers live in the
+// real `patch-ts-cli` crate; re-exported here so the dispatch below and every
+// external `patch_ts::cli::…` path keep working unchanged (§2 G5).
+pub use patch_ts_cli::cli::{explain, gate, heal, impact, review, score, semdiff, types};
 
 use anyhow::Result;
 use types::{Cli, Command};
