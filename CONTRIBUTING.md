@@ -67,15 +67,11 @@ We recommend setting up a pre‑commit hook that runs `just fmt && just lint` to
 
 ```
 .
-├── src/                    # Root package: CLI binary, host-side commands
-│   ├── cli/                # Dispatch table + handlers pending their slice
-│   │   ├── mod.rs          # Dispatch (re-exports slice-moved handlers)
-│   │   ├── entity.rs       # Entity subcommand
-│   │   ├── key.rs          # Key management subcommand
-│   │   └── ...
-│   ├── api.rs              # Library entry points (`patch_ts::api`)
-│   ├── scitt.rs            # SCITT provenance and signing
-│   └── ...
+├── src/                    # Root package: the `patch-ts` binary shim (main.rs)
+│   │                       # plus the §2 G5 re-export shell (lib.rs) and the
+│   │                       # dispatch composition root (cli/mod.rs — it stays
+│   │                       # here because the MCP crate depends on the CLI
+│   │                       # crate's argument types, §3.2)
 ├── crates/
 │   ├── patch-ts-core/      # AST/language layer, matching, the patch
 │   │                       # engine, repair/heal, recall + sessions,
@@ -83,28 +79,35 @@ We recommend setting up a pre‑commit hook that runs `just fmt && just lint` to
 │   │                       # comment preservation, LLM-output sanitizer,
 │   │                       # provenance records, semantic diff, call
 │   │                       # graph, FileSystem abstraction, WASM plugin
-│   │                       # host (slices 1 and 4)
+│   │                       # host (slices 1 and 4), the in-memory library
+│   │                       # API, predictive context engine, SCITT signing,
+│   │                       # CRA attestation, fix suggester, diff
+│   │                       # extractor, curiosity test generator, config
+│   │                       # loader and adaptive-threshold helpers
+│   │                       # (slice 5)
 │   ├── patch-ts-gate/      # Gate stage registry + runners, score, review,
 │   │                       # evolve, security/OWASP, compile check, LSP
 │   │                       # client, post-patch verification (slices 2
-│   │                       # and 4)
-│   ├── patch-ts-cli/       # CLI argument types (cli/types.rs), the
-│   │                       # heal/semdiff/explain/gate/score/review/impact
-│   │                       # handlers and (slice 4) the patch/balance
-│   │                       # handlers with their heredoc and
-│   │                       # SEARCH/REPLACE parsers, the interactive TUI
-│   │                       # and the remote diff fetchers, plus the visual
-│   │                       # diff presentation (highlight, word_diff,
-│   │                       # diff_view, render_md, scorecard)
+│   │                       # and 4), invariant checker, spec validator and
+│   │                       # pipeline runner (slice 5)
+│   ├── patch-ts-cli/       # CLI argument types (cli/types.rs), every
+│   │                       # command handler (slices 3-5), the interactive
+│   │                       # TUI, the remote diff fetchers, the input
+│   │                       # validators and the host-only lsp/watch
+│   │                       # backends, plus the visual diff presentation
+│   │                       # (highlight, word_diff, diff_view, render_md,
+│   │                       # scorecard)
 │   ├── patch-ts-mcp/       # MCP server (server.rs stdio + HTTP), tool
 │   │                       # handlers, resource handlers, policy gateway,
-│   │                       # dashboard + coverage support (slice 4)
+│   │                       # mcp/mcp-http/mcp-gateway subcommand adapters,
+│   │                       # dashboard + coverage support (slices 4-5)
 │   ├── patch-ts-wasm/      # WASM bindings for browser usage
 │   └── plugin-interface/   # WIT plugin contract + wasmtime host bindings
 ├── tests/                  # Integration tests (cross-crate, incl. the
 │   │                       # workspace_core_tests / workspace_gate_tests /
-│   │                       # workspace_cli_tests / workspace_mcp_tests
-│   │                       # crate-boundary pins)
+│   │                       # workspace_cli_tests / workspace_mcp_tests /
+│   │                       # workspace_cli_handlers_tests crate-boundary
+│   │                       # pins)
 ├── benches/                # Criterion benchmarks
 ├── justfile                # Task runner recipes
 ├── Cargo.toml              # Workspace + root package manifest
