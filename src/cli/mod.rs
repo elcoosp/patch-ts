@@ -1,36 +1,20 @@
 use clap::Parser;
-pub mod adapt;
-pub mod attest;
-pub mod context;
-pub mod entity;
-pub mod evolve;
-pub mod fix;
-pub mod generate_tests;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod git;
-pub mod index;
-pub mod key;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod lsp;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod mcp;
-pub mod provenance;
-pub mod recall;
-pub mod trace_verify;
-pub mod undo;
-pub mod verify;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod watch;
 
-// Slices 3 and 4 of docs/patch-ts-v1.17.0.md §4 Phase 1: the shared argument
-// types, the heal/semdiff/explain/gate/score/review/impact handlers and —
-// new with slice 4 — the patch/balance handlers with their heredoc and
-// SEARCH/REPLACE parsers live in the real `patch-ts-cli` crate; re-exported
-// here so the dispatch below and every external `patch_ts::cli::…` path keep
-// working unchanged (§2 G5).
+// Slice 5 of docs/patch-ts-v1.17.0.md §4 Phase 1: every remaining handler
+// group moved into the real `patch-ts-cli` crate; re-exported here so the
+// dispatch below and every external `patch_ts::cli::…` path keep working
+// unchanged (§2 G5). The `mcp*` subcommand adapters moved into the MCP crate
+// itself (they adapt this crate's argument structs to its own server
+// surfaces); the alias keeps `patch_ts::cli::mcp` resolving.
 pub use patch_ts_cli::cli::{
-    balance, explain, gate, heal, heredoc, heritage, impact, patch, review, score, semdiff, types,
+    adapt, attest, balance, context, entity, evolve, explain, fix, gate, generate_tests, heal,
+    heredoc, heritage, impact, index, key, patch, provenance, recall, review, score, semdiff,
+    trace_verify, types, undo, verify,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use patch_ts_cli::cli::{git, lsp, watch};
+#[cfg(not(target_arch = "wasm32"))]
+pub use patch_ts_mcp::subcommand as mcp;
 
 use anyhow::Result;
 use types::{Cli, Command};
